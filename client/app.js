@@ -418,3 +418,26 @@ $("lang").addEventListener("change", (e) => {
   send({ type: "set_lang", lang: state.lang });
 });
 $("mute").addEventListener("click", () => { state.muteTones = !state.muteTones; $("mute").textContent = state.muteTones ? "Unmute tones" : "Mute tones"; });
+
+/* ---------------- Bluetooth click button (P1) ----------------
+ * Cheap Bluetooth buttons and presentation clickers act as a keyboard.
+ * One press: "what's in front of me?"  Double press: repeat the last thing said.
+ * (Volume keys cannot be read by a web page; pick a button that sends Enter / Page Down / media keys.)
+ */
+const CLICK_KEYS = new Set(["Enter", " ", "PageDown", "PageUp", "ArrowDown", "ArrowUp", "ArrowRight",
+                            "ArrowLeft", "MediaPlayPause", "MediaTrackNext", "MediaTrackPrevious"]);
+let clickTimer = null;
+document.addEventListener("keydown", (e) => {
+  if (!state.started || !CLICK_KEYS.has(e.key) || e.repeat) return;
+  if (document.activeElement && ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+  e.preventDefault();
+  if (clickTimer) {                       // second press within 400 ms
+    clearTimeout(clickTimer); clickTimer = null;
+    send({ type: "user_said", text: "repeat", lang: "en" }); log("button: double press");
+  } else {
+    clickTimer = setTimeout(() => {
+      clickTimer = null;
+      send({ type: "user_said", text: "What's in front of me?", lang: "en" }); log("button: press");
+    }, 400);
+  }
+});

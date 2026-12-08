@@ -594,7 +594,16 @@ def run() -> None:
         print("WARNING: no certificate in certs/. Run:  python scripts/make_cert.py\n"
               "Serving plain HTTP: the phone camera will NOT work except on localhost.")
         scheme = "http"
-    print(f"Wayfarer AI {'(DEMO_MODE) ' if config.DEMO_MODE else ''}on {scheme}://<laptop-ip>:{config.PORT}")
+    print(f"Wayfarer AI {'(DEMO_MODE) ' if config.DEMO_MODE else ''}is starting. Open one of these on the phone:")
+    try:
+        import sys
+        sys.path.insert(0, str(config.ROOT / "scripts"))
+        from make_cert import local_ips
+        ips = [ip for ip in dict.fromkeys(["192.168.137.1"] + local_ips()) if not ip.startswith("127.")]
+    except Exception:
+        ips = ["<laptop-ip>"]
+    for ip in ips:
+        print(f"    {scheme}://{ip}:{config.PORT}" + ("   (Windows Mobile Hotspot)" if ip == "192.168.137.1" else ""))
     uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="warning", **ssl)
 
 
