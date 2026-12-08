@@ -26,19 +26,28 @@ import struct
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import config
-from .alerts import AlertPolicy, Stillness, phrase, sanitize_speech
+from .alerts import PRIORITY, AlertPolicy, Stillness, phrase, sanitize_speech
 from .evallog import log_event
 from .fast_loop import FastLoop
+from .i18n import describe_detections, t
+from .voice import FakeTranscriber, PiperTTS, Transcriber, parse_intent
 
 config.apply_offline_env()
 
-app = FastAPI(title="Wayfarer AI")
+@asynccontextmanager
+async def lifespan(_app):
+    await preload_models()
+    yield
+
+
+app = FastAPI(title="Wayfarer AI", lifespan=lifespan)
 
 FRAME, AUDIO, TTS = 0x01, 0x02, 0x03
 
@@ -47,6 +56,27 @@ FAST_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="fast")
 SLOW_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="slow")
 VOICE_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="voice")
 MODEL_ERRORS: dict[str, str] = {}
+SUPPORTED_LANGS = {"en", "fr", "es", "pt", "de", "ar", "yo", "ha", "ig", "sw", "zh", "ja"}
+
+# Shared, lazily loaded models.
+_STT: dict = {}
+PIPER: dict = {"tts": None}
+
+
+def transcribe(wav: bytes) -> tuple[str, str, float]:
+    if "stt" not in _STT:
+        _STT["stt"] = FakeTranscriber() if config.DEMO_MODE else Transcriber()
+    return _STT["stt"](wav)
+
+
+def load_stt() -> None:
+    if "stt" not in _STT:
+        _STT["stt"] = Transcriber()
+
+
+def load_piper() -> None:
+    if config.PIPER_VOICE:
+        PIPER["tts"] = PiperTTS(config.PIPER_VOICE)
 
 
 class Session:
@@ -69,6 +99,7 @@ class Session:
         self.policy = AlertPolicy()
         self.still = Stillness()
         self.fast_error_told = 0.0
+        self.last_spoken = ""
 
     async def send(self, msg: dict) -> None:
         if self.closed:
@@ -84,7 +115,17 @@ class Session:
         if not text:
             return
         text = sanitize_speech(text)
-        await self.send({"type": kind, "say": text, "lang": self.lang, **extra})
+        self.last_spoken = text
+        piper = False
+        if PIPER["tts"] is not None:
+            try:
+                wav = await asyncio.get_running_loop().run_in_executor(VOICE_POOL, PIPER["tts"], text)
+                async with self.send_lock:
+                    await self.ws.send_bytes(bytes([TTS, PRIORITY[kind]]) + wav)
+                piper = True
+            except Exception as e:
+                log_event("error", f"piper: {e}", session=self.id)
+        await self.send({"type": kind, "say": text, "lang": self.lang, "piper": piper, **extra})
         log_event(kind, text, session=self.id)
 
     async def alert(self, ev: dict, frame_t: float) -> None:
@@ -118,12 +159,58 @@ class Session:
         elif kind == "played":
             log_event("latency", msg.get("kind", ""), session=self.id, latency_ms=msg.get("latency_ms"))
 
-    async def on_user_text(self, text: str, lang: str) -> None:
+    async def on_user_text(self, text: str, lang: str | None = None) -> None:
+        text = (text or "").strip()
         log_event("user", text, session=self.id, lang=lang)
-        await self.say("answer", f"I heard: {text}")
+        if not text:
+            await self.say("answer", t("heard_nothing", self.lang))
+            return
+        intent = parse_intent(text)
+        await self.handle_intent(intent, text)
+
+    async def handle_intent(self, intent: dict, text: str) -> None:
+        name = intent["intent"]
+        L = self.lang
+        if name == "set_lang":
+            self.lang = intent["lang"]
+            await self.send({"type": "lang", "lang": self.lang})
+            await self.say("answer", t("lang_set", self.lang))
+        elif name == "help":
+            await self.say("answer", t("help", L))
+        elif name == "repeat":
+            await self.say("answer", self.last_spoken or t("nothing_to_repeat", L))
+        elif name == "describe":
+            await self.describe()
+        elif name in ("go_to", "go_back", "stop", "resume", "where", "save_route", "read_signs", "ask"):
+            await self.on_nav_intent(intent, text)
+        else:
+            await self.say("answer", t("not_understood", L))
+
+    async def describe(self) -> None:
+        """'What's in front of me?' from the fast loop's latest detections."""
+        seen = self.fast.last_seen if time.time() - self.fast.last_seen_t < 2.0 else []
+        await self.say("answer", describe_detections(seen, self.lang))
+
+    async def on_nav_intent(self, intent: dict, text: str) -> None:
+        await self.say("answer", t("not_understood", self.lang))
 
     async def on_audio(self, wav: bytes) -> None:
-        await self.say("answer", "Speech recognition is not set up yet.")
+        loop = asyncio.get_running_loop()
+        t0 = time.time()
+        try:
+            text, lang, prob = await loop.run_in_executor(VOICE_POOL, transcribe, wav)
+        except Exception as e:
+            MODEL_ERRORS["voice"] = str(e)
+            log_event("error", f"speech to text: {e}", session=self.id)
+            await self.say("answer", t("stt_missing", self.lang))
+            return
+        await self.send({"type": "heard", "text": text, "lang": lang})
+        log_event("heard", text, session=self.id, lang=lang, prob=round(prob, 2), stt_s=round(time.time() - t0, 2))
+        # Follow the language the user actually speaks, when the detector is confident.
+        if text and lang != self.lang and prob >= 0.9 and len(text.split()) >= 3 and lang in SUPPORTED_LANGS:
+            self.lang = lang
+            await self.send({"type": "lang", "lang": lang})
+        await self.on_user_text(text, lang)
 
     # ---- background tasks ------------------------------------------------
     async def fast_task(self) -> None:
@@ -185,7 +272,6 @@ def models_status() -> str:
     return FastLoop.models_status() + ("" if not MODEL_ERRORS else " | errors: " + "; ".join(MODEL_ERRORS))
 
 
-@app.on_event("startup")
 async def preload_models() -> None:
     """Load the heavy models in the background so the first frame isn't slow."""
     if config.DEMO_MODE:
@@ -200,6 +286,9 @@ async def preload_models() -> None:
             MODEL_ERRORS[name] = str(e)
             print(f"[models] {name} FAILED: {e}")
     asyncio.create_task(load("fast loop", FastLoop.load_models, FAST_POOL))
+    asyncio.create_task(load("speech to text", load_stt, VOICE_POOL))
+    if config.PIPER_VOICE:
+        asyncio.create_task(load("piper", load_piper, VOICE_POOL))
 
 
 @app.websocket("/ws")

@@ -1,0 +1,50 @@
+"""End-to-end WebSocket test in DEMO_MODE (no models)."""
+import json
+import struct
+import time
+
+import pytest
+
+pytest.importorskip("httpx")
+from fastapi.testclient import TestClient  # noqa: E402
+
+from server import main  # noqa: E402
+
+
+def _frame():
+    return bytes([1]) + struct.pack("<d", time.time() * 1000) + b"\xff\xd8fakejpeg"
+
+
+def _recv_until(ws, pred, limit=200):
+    for _ in range(limit):
+        m = json.loads(ws.receive_text())
+        if pred(m):
+            return m
+    raise AssertionError("message not received")
+
+
+def test_ws_describe_and_heartbeat():
+    with TestClient(main.app) as c, c.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"type": "hello", "lang": "en"}))
+        st = _recv_until(ws, lambda m: m["type"] == "status")
+        assert st["demo"] is True
+        ws.send_bytes(_frame())
+        ws.send_text(json.dumps({"type": "user_said", "text": "What's in front of me?"}))
+        ans = _recv_until(ws, lambda m: m["type"] == "answer")
+        assert ans["say"]
+        _recv_until(ws, lambda m: m["type"] == "hb")
+
+
+def test_ws_audio_goes_through_fake_stt():
+    with TestClient(main.app) as c, c.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"type": "hello", "lang": "en"}))
+        ws.send_bytes(bytes([2]) + b"RIFF....fake wav")
+        heard = _recv_until(ws, lambda m: m["type"] == "heard")
+        assert heard["text"]
+
+
+def test_index_served():
+    with TestClient(main.app) as c:
+        r = c.get("/")
+        assert r.status_code == 200 and "Wayfarer" in r.text
+        assert c.get("/app.js").status_code == 200

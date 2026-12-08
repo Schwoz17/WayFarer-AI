@@ -298,3 +298,112 @@ def test_never_says_safe_to_cross(text):
 def test_sanitize_leaves_normal_speech():
     s = "Car approaching from the left. No vehicles visible on the right."
     assert alerts.sanitize_speech(s) == s
+
+
+# ---------------------------------------------------------------- voice: numbers + intents
+from server import i18n, voice  # noqa: E402
+
+
+@pytest.mark.parametrize("spoken,expected", [
+    ("room two oh four", "room 204"),
+    ("two hundred and four", "204"),
+    ("room twenty one", "room 21"),
+    ("room one twenty", "room 120"),
+    ("deux cent quatre", "204"),
+    ("go to the toilet", "go to the toilet"),
+    ("is anyone there", "is anyone there"),
+])
+def test_words_to_digits(spoken, expected):
+    assert voice.words_to_digits(spoken) == expected
+
+
+@pytest.mark.parametrize("text,room", [
+    ("Take me to Room 204", "204"), ("room two oh four", "204"), ("Salle 312 s'il vous plaît", "312"),
+    ("take me to room B12", "B12"), ("office 2.04", "2.04"), ("take me to 305", "305"),
+    ("Lab 3", "3"), ("what's in front of me", None),
+])
+def test_parse_room(text, room):
+    assert voice.parse_room(text) == room
+
+
+@pytest.mark.parametrize("text,floor", [
+    ("go to floor 2", 2), ("second floor", 2), ("the 3rd floor", 3), ("ground floor", 0),
+    ("étage 4", 4), ("deuxième étage", 2), ("room 204", None),
+])
+def test_parse_floor(text, floor):
+    assert voice.parse_floor(text) == floor
+
+
+@pytest.mark.parametrize("text,intent,extra", [
+    ("Take me to Room 204", "go_to", {"room": "204"}),
+    ("Wayfarer, take me to room two oh four", "go_to", {"room": "204"}),
+    ("Emmène-moi à la salle 312", "go_to", {"room": "312"}),
+    ("Room 204", "go_to", {"room": "204"}),
+    ("go to the second floor", "go_to", {"floor": 2}),
+    ("where are the toilets?", "go_to", {"place": "toilet"}),
+    ("Où sont les toilettes ?", "go_to", {"place": "toilet"}),
+    ("find the lift", "go_to", {"place": "lift"}),
+    ("take me to the exit", "go_to", {"place": "exit"}),
+    ("What's in front of me?", "describe", {}),
+    ("what do you see", "describe", {}),
+    ("Qu'est-ce qu'il y a devant moi ?", "describe", {}),
+    ("Is anyone at the desk?", "ask", {}),
+    ("Take me back the way we came", "go_back", {}),
+    ("Ramène-moi", "go_back", {}),
+    ("stop", "stop", {}),
+    ("Stop!", "stop", {}),
+    ("carry on", "resume", {}),
+    ("read the sign", "read_signs", {}),
+    ("what does the sign say", "read_signs", {}),
+    ("where am I", "where", {}),
+    ("say that again", "repeat", {}),
+    ("speak French", "set_lang", {"lang": "fr"}),
+    ("help", "help", {}),
+    ("save this route", "save_route", {}),
+    ("banana", "unknown", {}),
+    ("", "unknown", {}),
+])
+def test_parse_intent(text, intent, extra):
+    got = voice.parse_intent(text)
+    assert got["intent"] == intent, got
+    for k, v in extra.items():
+        assert got[k] == v
+
+
+def test_stop_inside_long_sentence_is_not_stop():
+    assert voice.parse_intent("take me to the bus stop on floor 2")["intent"] == "go_to"
+
+
+def test_wav_roundtrip_and_resample():
+    import io as _io
+    import wave as _wave
+    sig = (np.sin(np.linspace(0, 100, 8000)) * 10000).astype("<i2")
+    buf = _io.BytesIO()
+    with _wave.open(buf, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(sig.tobytes())
+    a, rate = voice.wav_to_float32(buf.getvalue())
+    assert rate == 8000 and a.shape == (8000,) and abs(a).max() <= 1.0
+    assert voice.resample(a, 8000, 16000).shape == (16000,)
+
+
+def test_fake_transcriber_cycles():
+    ft = voice.FakeTranscriber()
+    first = ft(b"")[0]
+    assert first == "Take me to Room 204"
+    assert ft(b"")[0] != first
+
+
+# ---------------------------------------------------------------- i18n
+def test_describe_detections():
+    seen = [{"cls": "person", "side": "left"}, {"cls": "person", "side": "left"}, {"cls": "chair", "side": "centre"}]
+    s = i18n.describe_detections(seen)
+    assert s == "I can see a chair straight ahead and 2 people on your left."
+    assert i18n.describe_detections([]) == "I don't see anything close in front of you."
+    assert i18n.describe_detections(seen, "fr").startswith("Je vois une chaise droit devant")
+
+
+def test_i18n_fallback_to_english():
+    assert i18n.t("keep_going", "zz") == "Keep going straight."
+    assert i18n.t("keep_going", "fr") == "Continuez tout droit."
+    assert i18n.t("door_target", "en", room="204", side="on your right", dist="") == \
+        "Room 204 is the next door on your right."

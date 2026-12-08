@@ -185,11 +185,16 @@ function onMessage(m) {
       }
       break;
     case "guide":
-      speak(m.say, PRIO.guide, m.lang); show(m.say); log("GUIDE " + m.say);
+      if (!m.piper) speak(m.say, PRIO.guide, m.lang);
+      show(m.say); log("GUIDE " + m.say);
       if (m.vibrate) vibrate(m.vibrate);
       break;
     case "answer":
-      speak(m.say, PRIO.answer, m.lang); show(m.say); log("ANSWER " + m.say);
+      if (!m.piper) speak(m.say, PRIO.answer, m.lang);
+      show(m.say); log("ANSWER " + m.say);
+      break;
+    case "lang":
+      state.lang = m.lang; $("lang").value = m.lang; localStorage.setItem("wf_lang", m.lang);
       break;
     case "heard":
       log("heard: " + m.text); show("“" + m.text + "”");

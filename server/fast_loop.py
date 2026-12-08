@@ -379,6 +379,8 @@ class FastLoop:
         self.n = 0
         self.last_disp = None
         self.fake = FakeModels() if demo else None
+        self.last_seen: list[dict] = []     # for "what's in front of me?"
+        self.last_seen_t = 0.0
 
     @classmethod
     def load_models(cls) -> None:
@@ -415,6 +417,9 @@ class FastLoop:
                 self.last_disp = depth(img)
             disp = self.last_disp
         matched = self.tracker.update(dets, t)
+        self.last_seen = [{"cls": d["cls"], "side": side_of((d["box"][0] + d["box"][2]) / 2, w),
+                           "height": (d["box"][3] - d["box"][1]) / h} for d in dets]
+        self.last_seen_t = t
         return hazards_from_frame(matched, disp, w, h)
 
 
