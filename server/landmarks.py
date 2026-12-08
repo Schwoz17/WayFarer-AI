@@ -364,7 +364,11 @@ class ClipEmbedder:
         from PIL import Image
         img = Image.open(io.BytesIO(jpeg)).convert("RGB")
         with self.torch.no_grad():
-            f = self.model.get_image_features(**self.proc(images=img, return_tensors="pt"))[0]
+            out = self.model.get_image_features(**self.proc(images=img, return_tensors="pt"))
+        # transformers < 5 returns the projected embedding tensor; >= 5 returns an output
+        # object whose pooler_output is the projected embedding.
+        f = out if self.torch.is_tensor(out) else out.pooler_output
+        f = f[0]
         f = f / f.norm()
         return f.tolist()
 
