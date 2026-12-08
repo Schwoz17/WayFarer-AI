@@ -37,7 +37,8 @@ from .alerts import PRIORITY, AlertPolicy, Stillness, phrase, sanitize_speech
 from .evallog import log_event
 from .fast_loop import FastLoop
 from .i18n import describe_detections, side_words, t
-from .slow_loop import SlowLoop, sign_sentence
+from .navigator import Navigator
+from .slow_loop import SlowLoop, extract_json, sign_sentence
 from .voice import FakeTranscriber, PiperTTS, Transcriber, parse_intent
 
 config.apply_offline_env()
@@ -106,6 +107,9 @@ class Session:
         self.requests: list[dict] = []        # user questions waiting for the slow loop
         self.last_obs: dict | None = None
         self.announced: dict[str, float] = {}  # sign text -> when it was last spoken
+        start_floor = int(config.START_FLOOR) if config.START_FLOOR.strip().lstrip("-").isdigit() else None
+        self.nav = Navigator(lang=self.lang, current_floor=start_floor)
+        self.landmarks: list[dict] = []
 
     async def send(self, msg: dict) -> None:
         if self.closed:
@@ -132,10 +136,12 @@ class Session:
             except Exception as e:
                 log_event("error", f"piper: {e}", session=self.id)
         await self.send({"type": kind, "say": text, "lang": self.lang, "piper": piper, **extra})
-        log_event(kind, text, session=self.id)
+        self.nav.note_spoken(time.monotonic())
+        log_event(kind, text, session=self.id, **({"nav": self.nav.state()} if kind == "guide" else {}))
 
     async def alert(self, ev: dict, frame_t: float) -> None:
         text = phrase(ev, self.lang)
+        self.nav.note_spoken(time.monotonic())
         await self.send({"type": "alert", "kind": ev["kind"], "side": ev["side"],
                          "urgency": ev["urgency"], "say": text, "lang": self.lang, "frame_t": frame_t})
         log_event("alert", text, session=self.id, kind=ev["kind"], side=ev["side"],
@@ -155,6 +161,7 @@ class Session:
         kind = msg.get("type")
         if kind in ("hello", "set_lang"):
             self.lang = (msg.get("lang") or self.lang)[:5]
+            self.nav.lang = self.lang
             if kind == "hello":
                 await self.send({"type": "status", "demo": config.DEMO_MODE, "models": models_status()})
         elif kind == "sensors":
@@ -178,7 +185,7 @@ class Session:
         name = intent["intent"]
         L = self.lang
         if name == "set_lang":
-            self.lang = intent["lang"]
+            self.lang = self.nav.lang = intent["lang"]
             await self.send({"type": "lang", "lang": self.lang})
             await self.say("answer", t("lang_set", self.lang))
         elif name == "help":
@@ -194,7 +201,7 @@ class Session:
                 self.request_slow("ask", intent["question"])
             else:
                 await self.say("answer", t("no_vision", L) + " " + self.quick_description())
-        elif name in ("go_to", "go_back", "stop", "resume", "where", "save_route"):
+        elif name in ("go_to", "go_back", "stop", "resume", "where", "save_route", "set_floor"):
             await self.on_nav_intent(intent, text)
         else:
             await self.say("answer", t("not_understood", L))
@@ -233,16 +240,54 @@ class Session:
             await self.say("answer", t("no_vision", L) + " " + self.quick_description())
 
     async def on_observation(self, obs: dict) -> None:
-        """Speak signs we have not mentioned in the last 30 s (translated into the user's language)."""
+        """Navigator first; then any other new sign is read out in the user's language."""
         now = time.time()
+        outs = self.nav.update(obs, time.monotonic()) if self.nav.active else []
+        for o in outs:
+            if o.get("landmark", {}).get("kind") == "sign":
+                self.announced[o["landmark"]["label"].lower()] = now
+        await self.speak_nav(outs)
+        if self.nav.arrived and outs:
+            log_event("trip", "arrived", session=self.id, goal=self.nav.goal.chain())
+        if outs:
+            return
         for s in obs["signs"]:
             key = s["text"].lower()
             if now - self.announced.get(key, 0) > 30:
                 self.announced[key] = now
                 await self.say("guide", sign_sentence(s, self.lang))
+                break      # one at a time; the next observation brings the rest
+
+    async def speak_nav(self, outs: list[dict]) -> None:
+        for o in outs:
+            extra = {"vibrate": o["vibrate"]} if o.get("vibrate") else {}
+            await self.say("guide", o["say"], **extra)
+            if o.get("landmark"):
+                self.add_landmark(o["landmark"])
+
+    def add_landmark(self, lm: dict) -> None:
+        self.landmarks.append(dict(lm, t=time.time(), heading_deg=self.sensors.get("heading_deg"),
+                                   steps=self.sensors.get("steps")))
 
     async def on_nav_intent(self, intent: dict, text: str) -> None:
-        await self.say("answer", t("not_understood", self.lang))
+        name, now, L = intent["intent"], time.monotonic(), self.lang
+        if name == "go_to":
+            await self.speak_nav(self.nav.start(intent, now))
+            log_event("trip", "navigation started", session=self.id, goal=self.nav.goal.chain())
+            self.request_slow("nav")
+        elif name == "stop":
+            self.nav.stop()
+            await self.say("answer", t("stopped", L))
+        elif name == "resume":
+            outs = self.nav.resume(now)
+            await (self.speak_nav(outs) if outs else self.say("answer", t("not_navigating", L)))
+        elif name == "where":
+            await self.say("answer", self.nav.where())
+        elif name == "set_floor":
+            self.nav.set_floor(intent["floor"])
+            await self.say("answer", ("D'accord, étage {f}." if L == "fr" else "Okay, floor {f}.").format(f=intent["floor"]))
+        else:
+            await self.say("answer", t("not_understood", L))
 
     async def on_audio(self, wav: bytes) -> None:
         loop = asyncio.get_running_loop()
@@ -258,7 +303,7 @@ class Session:
         log_event("heard", text, session=self.id, lang=lang, prob=round(prob, 2), stt_s=round(time.time() - t0, 2))
         # Follow the language the user actually speaks, when the detector is confident.
         if text and lang != self.lang and prob >= 0.9 and len(text.split()) >= 3 and lang in SUPPORTED_LANGS:
-            self.lang = lang
+            self.lang = self.nav.lang = lang
             await self.send({"type": "lang", "lang": lang})
         await self.on_user_text(text, lang)
 
@@ -314,15 +359,31 @@ class Session:
                 await self.alert(ev, frame_t)
 
     async def heartbeat(self) -> None:
+        """Heartbeat to the phone (its 'Guide lost' watchdog) + the navigator's silence guard."""
         last = time.monotonic()
         while not self.closed:
             await asyncio.sleep(0.5)
             await self.send({"type": "hb", "t": time.time()})
+            await self.speak_nav(self.nav.tick(time.monotonic()))
+            if self.nav.wants_llm() and self.slow.ollama is not None and self.slow.ollama.available:
+                asyncio.create_task(self.ask_llm())
             now = time.monotonic()
             if now - last >= 2.0:
                 self.fps = self.frames_in / (now - last)
                 self.frames_in, last = 0, now
                 await self.send({"type": "stats", "fps": self.fps})
+
+    async def ask_llm(self) -> None:
+        """Rules could not decide: ask the language model to pick from a fixed menu (text only)."""
+        prompt = self.nav.llm_prompt()
+        loop = asyncio.get_running_loop()
+        try:
+            reply = await loop.run_in_executor(SLOW_POOL, self.slow.ollama.chat, prompt)
+        except Exception as e:
+            log_event("error", f"navigator llm: {e}", session=self.id)
+            return
+        if self.nav.active:
+            await self.speak_nav(self.nav.apply_llm_choice(extract_json(reply), time.monotonic()))
 
     def tasks(self) -> list:
         return [("heartbeat", self.heartbeat), ("fast", self.fast_task), ("slow", self.slow_task)]
@@ -402,8 +463,8 @@ async def ws_endpoint(ws: WebSocket):
     finally:
         s.closed = True
         s.frame_event.set()
-        for t in tasks:
-            t.cancel()
+        for task in tasks:
+            task.cancel()
         log_event("trip", "disconnected", session=s.id)
 
 

@@ -48,3 +48,26 @@ def test_index_served():
         r = c.get("/")
         assert r.status_code == 200 and "Wayfarer" in r.text
         assert c.get("/app.js").status_code == 200
+
+
+def test_ws_navigation_demo_walk_arrives(monkeypatch):
+    from server import config
+    monkeypatch.setattr(config, "SLOW_PERIOD_S", 0.05)
+    with TestClient(main.app) as c, c.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"type": "hello", "lang": "en"}))
+        ws.send_bytes(_frame())
+        ws.send_text(json.dumps({"type": "user_said", "text": "Take me to Room 204"}))
+        guides = []
+        for _ in range(400):
+            m = json.loads(ws.receive_text())
+            if m["type"] == "guide":
+                guides.append(m["say"])
+                if m["say"].startswith("You're at room 204"):
+                    break
+            if m["type"] == "hb":
+                ws.send_bytes(_frame())
+        assert guides[0].startswith("Okay, going to room 204")
+        assert guides[-1] == "You're at room 204. The door is on your right."
+        ws.send_text(json.dumps({"type": "user_said", "text": "where am I"}))
+        ans = _recv_until(ws, lambda m: m["type"] == "answer")
+        assert "floor 2" in ans["say"]

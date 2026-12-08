@@ -314,7 +314,7 @@ class DepthEstimator:
 
     def __init__(self, model: str = config.DEPTH_MODEL):
         try:
-            import torch  # noqa: F401
+            import torch  # noqa: F401  (checked here for a clear error)
             from transformers import pipeline
         except ImportError as e:
             raise config.missing_dep("transformers / torch") from e

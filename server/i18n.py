@@ -31,7 +31,7 @@ PHRASES: dict[str, dict[str, str]] = {
         "nav_start_place": "Okay, looking for the {place}. I'll read the signs as we walk.",
         "nav_floor_hint": "Room {room} should be on floor {floor}.",
         "arrived_room": "You're at room {room}. The door is {side}.",
-        "arrived_place": "The {place} is {side}{dist}.",
+        "arrived_place": "{place}: {side}{dist}.",
         "door_target": "Room {room} is the next door {side}{dist}.",
         "door_passing": "Room {seen} {side}. Keep going straight.",
         "door_wrong_way": "Room numbers are going away from {room}. Please stop, and turn around slowly.",

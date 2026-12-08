@@ -180,6 +180,11 @@ def parse_intent(text: str) -> dict:
     if m and m.group(1) in LANG_NAMES and len(words) <= 5:
         return {"intent": "set_lang", "lang": LANG_NAMES[m.group(1)]}
 
+    m = re.search(r"\b(?:i'?m|i am|we'?re|we are|je suis|nous sommes|on est|estoy|estamos)\s+(?:now\s+)?"
+                  r"(?:on|at|in|au|à|a|en)\b", t)
+    if m and parse_floor(t) is not None:
+        return {"intent": "set_floor", "floor": parse_floor(t)}
+
     nav = _has(t, "take me", "go to", "bring me", "guide me", "lead me", "find", "navigate", "where is",
                "where's", "where are", "où sont", "ou sont", "how do i get", "get me", "i need", "i want to go", "emmène-moi", "emmene-moi",
                "amène-moi", "conduis-moi", "je veux aller", "aller à", "où est", "ou est", "llévame",

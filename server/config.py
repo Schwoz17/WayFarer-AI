@@ -99,7 +99,9 @@ SILENCE_MAX_S = _env_float("SILENCE_MAX_S", 5.0)   # never silent longer than th
 REPEAT_MIN_S = _env_float("REPEAT_MIN_S", 6.0)     # don't repeat the same instruction sooner
 UNSURE_AFTER_S = _env_float("UNSURE_AFTER_S", 15.0)  # no useful observation for this long -> stop & scan
 ARRIVE_M = _env_float("ARRIVE_M", 2.0)             # door within this distance = arrived
-START_FLOOR = os.environ.get("START_FLOOR", "")    # "" = unknown, inferred from room numbers
+# Floor the user starts on: "" = unknown (inferred from room numbers, or the user
+# says "I'm on floor 1"). The demo walk starts on floor 1.
+START_FLOOR = os.environ.get("START_FLOOR", "1" if DEMO_MODE else "")
 
 # --- Landmarks / return trip -------------------------------------------------
 EMBEDDER = os.environ.get("EMBEDDER", "auto")    # auto | clip | tiny

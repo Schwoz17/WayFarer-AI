@@ -545,3 +545,206 @@ def test_fake_ocr_demo_walk():
         seen_signs += [s["text"] for s in o["signs"]]
     assert seen_doors[:4] == ["201", "202", "203", "204"]
     assert any("Salles" in s for s in seen_signs) and any("Sortie" in s for s in seen_signs)
+
+
+# ---------------------------------------------------------------- navigator
+from server import config as cfg  # noqa: E402
+from server import navigator as nv  # noqa: E402
+
+
+@pytest.mark.parametrize("label,floor", [("204", 2), ("1204", 12), ("2.04", 2), ("B204", 2), ("12", None),
+                                         ("012", None), (None, None), ("LT1", None)])
+def test_floor_of_room(label, floor):
+    assert nv.floor_of_room(label) == floor
+
+
+def test_same_room_and_number():
+    assert nv.same_room("204", "204") and nv.same_room("b-12", "B12") and not nv.same_room("204", "205")
+    assert nv.room_number("2.04") == 204 and nv.room_number("none") is None
+
+
+@pytest.mark.parametrize("nums,trend", [([201, 202, 203], 1), ([210, 208, 206], -1), ([201, 201], 0),
+                                        ([201], 0), ([201, 203, 202, 204], 1)])
+def test_number_trend(nums, trend):
+    assert nv.number_trend(nums) == trend
+
+
+def test_parity_side():
+    assert nv.parity_side([(202, "right"), (201, "left"), (204, "right")], 206) == "right"
+    assert nv.parity_side([(202, "right")], 206) is None
+
+
+def _obs(doors=(), signs=(), stairs=None, lift=None):
+    return {"doors": list(doors), "signs": list(signs), "stairs": stairs or {"seen": False},
+            "lift": lift or {"seen": False}}
+
+
+def test_nav_start_builds_goal_chain():
+    n = nv.Navigator(current_floor=1)
+    out = n.start({"intent": "go_to", "room": "204"}, 0.0)
+    assert n.state()["goal"] == ["floor:2", "room:204"] and n.state()["subgoal_index"] == 0
+    assert "room 204" in out[0]["say"] and "floor 2" in out[0]["say"]
+    n2 = nv.Navigator(current_floor=2)
+    n2.start({"intent": "go_to", "room": "204"}, 0.0)
+    assert n2.state()["subgoal_index"] == 1
+
+
+def test_nav_full_demo_walk_arrives_and_logs_landmarks():
+    from server.slow_loop import SlowLoop
+    n = nv.Navigator(current_floor=1)
+    n.start({"intent": "go_to", "room": "204"}, 0.0)
+    loop = SlowLoop(demo=True)
+    said, landmarks, now = [], [], 0.0
+    for _ in range(20):
+        now += 2.5
+        for o in n.update(loop.observe(b"", "en"), now) + n.tick(now):
+            said.append(o["say"])
+            if o.get("landmark"):
+                landmarks.append(o["landmark"]["kind"])
+        if n.arrived:
+            break
+    assert n.arrived and not n.active
+    assert said[-1] == "You're at room 204. The door is on your right."
+    assert any("Stairs on your left" in s and "Go up" in s for s in said)
+    assert any("next door on your right" in s for s in said)
+    assert landmarks[:2] == ["sign", "stairs"] and landmarks[-1] == "door"
+    assert n.current_floor == 2
+
+
+def test_nav_target_door_far_then_arrive():
+    n = nv.Navigator(current_floor=2)
+    n.start({"intent": "go_to", "room": "204"}, 0.0)
+    out = n.update(_obs(doors=[{"label": "204", "side": "right", "approx_m": 5}]), 1.0)
+    assert out[0]["say"] == "Room 204 is the next door on your right, about 5 metres."
+    out = n.update(_obs(doors=[{"label": "204", "side": "right", "approx_m": 1.0}]), 2.0)
+    assert out[0]["say"].startswith("You're at room 204") and out[0]["vibrate"]
+    assert n.arrived
+
+
+def test_nav_wrong_way_asks_to_turn_around():
+    n = nv.Navigator(current_floor=2)
+    n.start({"intent": "go_to", "room": "204"}, 0.0)
+    n.update(_obs(doors=[{"label": "206", "side": "right", "approx_m": 3}]), 1.0)
+    out = n.update(_obs(doors=[{"label": "208", "side": "right", "approx_m": 3}]), 3.0)
+    assert "turn around" in out[0]["say"]
+
+
+def test_nav_right_way_keeps_going():
+    n = nv.Navigator(current_floor=2)
+    n.start({"intent": "go_to", "room": "210"}, 0.0)
+    n.update(_obs(doors=[{"label": "202", "side": "right", "approx_m": 3}]), 1.0)
+    out = n.update(_obs(doors=[{"label": "204", "side": "right", "approx_m": 3}]), 3.0)
+    assert out[0]["say"].startswith("Room 204 on your right. Keep going straight.")
+    assert "should be on your right" in out[0]["say"]
+
+
+def test_nav_single_number_makes_no_direction_claim():
+    n = nv.Navigator(current_floor=2)
+    n.start({"intent": "go_to", "room": "210"}, 0.0)
+    out = n.update(_obs(doors=[{"label": "202", "side": "left", "approx_m": 3}]), 1.0)
+    assert out[0]["say"] == "Room 202 on your left."
+
+
+def test_nav_wrong_floor_detected_from_door_numbers():
+    n = nv.Navigator(current_floor=None)
+    n.start({"intent": "go_to", "room": "204"}, 0.0)
+    n.update(_obs(doors=[{"label": "105", "side": "right", "approx_m": 3}]), 1.0)
+    out = n.update(_obs(doors=[{"label": "107", "side": "right", "approx_m": 3}]), 3.0)
+    assert n.current_floor == 1
+    assert "floor 1 rooms" in out[0]["say"] and "stairs or a lift" in out[0]["say"]
+
+
+def test_nav_sign_with_range_is_followed():
+    n = nv.Navigator(current_floor=2)
+    n.start({"intent": "go_to", "room": "215"}, 0.0)
+    sign = {"text": "Rooms 210-220 →", "lang": "en", "meaning": None, "arrow": "right", "side": "centre",
+            "rooms": [210, 220]}
+    out = n.update(_obs(signs=[sign]), 1.0)
+    assert out[0]["say"] == "Sign: Rooms 210 to 220, to the right." and out[0]["landmark"]["kind"] == "sign"
+    assert n.update(_obs(signs=[sign]), 2.0) == []       # not repeated straight away
+
+
+def test_nav_lift_for_floor_change():
+    n = nv.Navigator(current_floor=0)
+    n.start({"intent": "go_to", "room": "305"}, 0.0)
+    out = n.update(_obs(lift={"seen": True, "side": "right", "approx_m": 4}), 1.0)
+    assert "Lift on your right" in out[0]["say"] and "floor 3" in out[0]["say"]
+
+
+def test_nav_place_goal_toilets():
+    n = nv.Navigator()
+    n.start({"intent": "go_to", "place": "toilet"}, 0.0)
+    far = {"text": "Toilettes ←", "lang": "fr", "meaning": "toilets", "arrow": "left", "side": "centre",
+           "place": "toilet"}
+    out = n.update(_obs(signs=[far]), 1.0)
+    assert out[0]["say"] == "The sign says Toilettes, toilets, to the left."
+    door = {"text": "Toilettes", "lang": "fr", "meaning": "toilets", "arrow": None, "side": "left",
+            "place": "toilet", "approx_m": 2}
+    out = n.update(_obs(signs=[door]), 5.0)
+    assert n.arrived and out[0]["say"] == "Toilets: on your left, about 2 metres."
+
+
+def test_silence_guard_never_more_than_5s():
+    n = nv.Navigator(current_floor=2)
+    n.start({"intent": "go_to", "room": "204"}, 0.0)
+    times, now = [0.0], 0.0
+    while now < 60:
+        now += 0.5
+        n.update(_obs(), now)
+        if n.tick(now):
+            times.append(now)
+    gaps = [b - a for a, b in zip(times, times[1:])]
+    assert max(gaps) <= cfg.SILENCE_MAX_S + 0.5
+
+
+def test_silence_guard_quiet_when_not_navigating():
+    n = nv.Navigator()
+    assert n.tick(100.0) == []
+
+
+def test_unsure_asks_to_stop_and_turn_never_guesses():
+    n = nv.Navigator(current_floor=2)
+    n.start({"intent": "go_to", "room": "204"}, 0.0)
+    said, now = [], 0.0
+    while now < 40:
+        now += 0.5
+        said += [o["say"] for o in n.update(_obs(), now) + n.tick(now)]
+    assert any("Please stop, and turn slowly" in s for s in said)
+    for s in said:   # no direction ever given without evidence
+        assert "left" not in s and "right" not in s and "straight" not in s
+    assert n.wants_llm()
+
+
+def test_note_spoken_resets_guard():
+    n = nv.Navigator(current_floor=2)
+    n.start({"intent": "go_to", "room": "204"}, 0.0)
+    n.note_spoken(4.0)
+    assert n.tick(5.5) == []
+    assert n.tick(9.5) != []
+
+
+def test_llm_choice_is_constrained():
+    assert nv.parse_llm_choice({"action": "turn_around"}) == "turn_around"
+    assert nv.parse_llm_choice({"action": "jump left"}) == "stop_and_scan"
+    assert nv.parse_llm_choice(None) == "stop_and_scan"
+    n = nv.Navigator(current_floor=2)
+    n.start({"intent": "go_to", "room": "204"}, 0.0)
+    assert "turn slowly" in n.apply_llm_choice({"action": "nonsense"}, 1.0)[0]["say"]
+    assert "Goal" in n.llm_prompt() and "stop_and_scan" in n.llm_prompt()
+
+
+def test_stop_and_resume():
+    n = nv.Navigator(current_floor=2)
+    n.start({"intent": "go_to", "room": "204"}, 0.0)
+    n.stop()
+    assert n.update(_obs(doors=[{"label": "204", "side": "right", "approx_m": 1}]), 1.0) == []
+    assert n.resume(2.0)
+    assert n.active
+
+
+def test_nav_french():
+    n = nv.Navigator(lang="fr", current_floor=2)
+    out = n.start({"intent": "go_to", "room": "204"}, 0.0)
+    assert out[0]["say"].startswith("D'accord, direction salle 204")
+    out = n.update(_obs(doors=[{"label": "204", "side": "left", "approx_m": 4}]), 1.0)
+    assert out[0]["say"] == "La salle 204 est la prochaine porte à votre gauche, à environ 4 mètres."
