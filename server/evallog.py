@@ -14,18 +14,18 @@ from pathlib import Path
 
 from . import config
 
-HEADER = ["iso_time", "t", "session", "kind", "text", "extra"]
+HEADER = ["iso_time", "t", "session", "event", "text", "extra"]
 _lock = threading.Lock()
 
 
-def log_event(kind: str, text: str = "", session: str = "", path: Path | None = None, **extra) -> None:
-    """kind: alert | guide | answer | user | heard | latency | observation | trip | error"""
+def log_event(event: str, text: str = "", session: str = "", path: Path | None = None, **extra) -> None:
+    """event: alert | guide | answer | user | heard | latency | observation | trip | error"""
     if not config.LOG_EVENTS:
         return
     path = Path(path or config.EVAL_LOG)
     now = time.time()
     row = [datetime.fromtimestamp(now).isoformat(timespec="milliseconds"), f"{now:.3f}",
-           session, kind, text, json.dumps(extra, ensure_ascii=False, default=str) if extra else ""]
+           session, event, text, json.dumps(extra, ensure_ascii=False, default=str) if extra else ""]
     with _lock:
         path.parent.mkdir(parents=True, exist_ok=True)
         new = not path.exists() or path.stat().st_size == 0

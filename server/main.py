@@ -25,19 +25,28 @@ import json
 import struct
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import config
+from .alerts import AlertPolicy, Stillness, phrase, sanitize_speech
 from .evallog import log_event
+from .fast_loop import FastLoop
 
 config.apply_offline_env()
 
 app = FastAPI(title="Wayfarer AI")
 
 FRAME, AUDIO, TTS = 0x01, 0x02, 0x03
+
+# Separate worker threads, so the safety path never queues behind OCR / the LLM / speech.
+FAST_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="fast")
+SLOW_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="slow")
+VOICE_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="voice")
+MODEL_ERRORS: dict[str, str] = {}
 
 
 class Session:
@@ -56,6 +65,10 @@ class Session:
         self.sensors: dict = {}
         self.closed = False
         self.send_lock = asyncio.Lock()
+        self.fast = FastLoop()
+        self.policy = AlertPolicy()
+        self.still = Stillness()
+        self.fast_error_told = 0.0
 
     async def send(self, msg: dict) -> None:
         if self.closed:
@@ -70,8 +83,16 @@ class Session:
         """kind: guide | answer. Logged to tests/eval_log.csv."""
         if not text:
             return
+        text = sanitize_speech(text)
         await self.send({"type": kind, "say": text, "lang": self.lang, **extra})
         log_event(kind, text, session=self.id)
+
+    async def alert(self, ev: dict, frame_t: float) -> None:
+        text = phrase(ev, self.lang)
+        await self.send({"type": "alert", "kind": ev["kind"], "side": ev["side"],
+                         "urgency": ev["urgency"], "say": text, "lang": self.lang, "frame_t": frame_t})
+        log_event("alert", text, session=self.id, kind=ev["kind"], side=ev["side"],
+                  urgency=ev["urgency"], server_ms=round((time.time() * 1000 - frame_t), 1))
 
     # ---- inbound ---------------------------------------------------------
     def on_frame(self, payload: bytes) -> None:
@@ -88,9 +109,10 @@ class Session:
         if kind in ("hello", "set_lang"):
             self.lang = (msg.get("lang") or self.lang)[:5]
             if kind == "hello":
-                await self.send({"type": "status", "demo": config.DEMO_MODE, "models": ""})
+                await self.send({"type": "status", "demo": config.DEMO_MODE, "models": models_status()})
         elif kind == "sensors":
             self.sensors = msg
+            self.still.update(msg.get("steps"), time.monotonic())
         elif kind == "user_said":
             await self.on_user_text(msg.get("text", ""), msg.get("lang") or self.lang)
         elif kind == "played":
@@ -104,6 +126,30 @@ class Session:
         await self.say("answer", "Speech recognition is not set up yet.")
 
     # ---- background tasks ------------------------------------------------
+    async def fast_task(self) -> None:
+        """Safety loop: always the newest frame, never waits on anything slow."""
+        loop = asyncio.get_running_loop()
+        seen = 0
+        while not self.closed:
+            await self.frame_event.wait()
+            self.frame_event.clear()
+            if self.closed or self.frame is None or self.frame_seq == seen:
+                continue
+            seen, jpeg, frame_t = self.frame_seq, self.frame, self.frame_t
+            try:
+                events = await loop.run_in_executor(FAST_POOL, self.fast.process, jpeg, time.time())
+            except Exception as e:  # models missing / broken: tell the user once a minute
+                MODEL_ERRORS["fast"] = str(e)
+                log_event("error", f"fast loop: {e}", session=self.id)
+                if time.monotonic() - self.fast_error_told > 60:
+                    self.fast_error_told = time.monotonic()
+                    await self.say("guide", "Warning: hazard detection is not running. Use your cane with extra care.")
+                await asyncio.sleep(1.0)
+                continue
+            now = time.monotonic()
+            for ev in self.policy.filter(events, now, self.still.stationary(now)):
+                await self.alert(ev, frame_t)
+
     async def heartbeat(self) -> None:
         last = time.monotonic()
         while not self.closed:
@@ -116,7 +162,44 @@ class Session:
                 await self.send({"type": "stats", "fps": self.fps})
 
     def tasks(self) -> list:
-        return [self.heartbeat()]
+        return [("heartbeat", self.heartbeat), ("fast", self.fast_task)]
+
+    async def guarded(self, name: str, factory) -> None:
+        """Run a background loop forever: log and restart it if it crashes."""
+        while not self.closed:
+            try:
+                await factory()
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                import traceback
+                traceback.print_exc()
+                log_event("error", f"{name} crashed: {e!r}", session=self.id)
+                await asyncio.sleep(0.5)
+
+
+def models_status() -> str:
+    if config.DEMO_MODE:
+        return "fake models"
+    return FastLoop.models_status() + ("" if not MODEL_ERRORS else " | errors: " + "; ".join(MODEL_ERRORS))
+
+
+@app.on_event("startup")
+async def preload_models() -> None:
+    """Load the heavy models in the background so the first frame isn't slow."""
+    if config.DEMO_MODE:
+        return
+    loop = asyncio.get_running_loop()
+
+    async def load(name, fn, pool):
+        try:
+            await loop.run_in_executor(pool, fn)
+            print(f"[models] {name} ready")
+        except Exception as e:
+            MODEL_ERRORS[name] = str(e)
+            print(f"[models] {name} FAILED: {e}")
+    asyncio.create_task(load("fast loop", FastLoop.load_models, FAST_POOL))
 
 
 @app.websocket("/ws")
@@ -124,7 +207,7 @@ async def ws_endpoint(ws: WebSocket):
     await ws.accept()
     s = Session(ws)
     log_event("trip", "connected", session=s.id)
-    tasks = [asyncio.create_task(c) for c in s.tasks()]
+    tasks = [asyncio.create_task(s.guarded(n, f)) for n, f in s.tasks()]
     try:
         while True:
             msg = await ws.receive()
