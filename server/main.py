@@ -454,9 +454,13 @@ class Session:
     async def heartbeat(self) -> None:
         """Heartbeat to the phone (its 'Guide lost' watchdog) + the navigator's silence guard."""
         last = time.monotonic()
+        status = models_status()
         while not self.closed:
             await asyncio.sleep(0.5)
             await self.send({"type": "hb", "t": time.time()})
+            if models_status() != status:          # models finished loading (or failed)
+                status = models_status()
+                await self.send({"type": "status", "demo": config.DEMO_MODE, "models": status})
             await self.speak_nav(self.nav.tick(time.monotonic()))
             if self.ret is not None:
                 await self.speak_return(self.ret.tick(time.monotonic()))

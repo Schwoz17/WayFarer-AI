@@ -278,6 +278,7 @@ def test_phrases_short_and_localised():
     ev = {"kind": "person", "side": "left", "approaching": True}
     assert alerts.phrase(ev) == "Person approaching, left"
     assert alerts.phrase({"kind": "chair", "side": "centre"}) == "Chair ahead"
+    assert alerts.phrase({"kind": "person", "side": "centre", "approaching": True}) == "Person approaching ahead"
     assert alerts.phrase({"kind": "head", "side": "centre"}) == "Head-level obstacle ahead"
     assert alerts.phrase({"kind": "car", "side": "right", "approaching": True}, "fr") == "Voiture approche, à droite"
     assert alerts.phrase({"kind": "mystery", "side": "right"}) == "Obstacle, right"
@@ -938,3 +939,26 @@ def test_save_route_writes_no_frames(tmp_path):
 def test_skip_intent():
     assert voice.parse_intent("skip")["intent"] == "skip"
     assert voice.parse_intent("found it")["intent"] == "skip"
+
+
+def test_phrasebook_ocr_misread_floor_does_not_garble():
+    out = sl.phrasebook_translate("Salles 200-220 2Ze étage", "en")
+    assert out == "rooms 200-220 2Ze floor"
+
+
+def test_observation_is_json_safe_with_numpy_numbers():
+    import json as _json
+    items = [{"text": "204", "box": tuple(np.float64(v) for v in (520, 220, 600, 260)), "conf": np.float64(0.9)}]
+    obs = sl.observation_from_ocr(items, 640, 480, "en")
+    _json.dumps(obs)
+    assert type(obs["doors"][0]["approx_m"]) is float
+
+
+def test_policy_escalation_bypasses_cooldown():
+    pol = alerts.AlertPolicy(cooldown_s=3.0)
+    standing = {"kind": "person", "side": "centre", "urgency": 1, "key": "t1", "approaching": False}
+    coming = {"kind": "person", "side": "centre", "urgency": 2, "key": "t1", "approaching": True}
+    assert pol.filter([standing], 0.0) == [standing]
+    assert pol.filter([standing], 1.0) == []             # same thing again: cooldown
+    assert pol.filter([coming], 1.2) == [coming]          # it started approaching: say it now
+    assert pol.filter([coming], 2.0) == []                # and then the cooldown applies again

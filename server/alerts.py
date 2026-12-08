@@ -55,7 +55,8 @@ def phrase(ev: dict, lang: str = "en") -> str:
         or labels["_"]
     side = sides.get(ev.get("side", "centre"), sides["centre"])
     if ev.get("approaching"):
-        return f"{label} {sides['approaching']}, {side}"
+        sep = " " if ev.get("side", "centre") == "centre" else ", "
+        return f"{label} {sides['approaching']}{sep}{side}"
     if ev.get("side", "centre") == "centre":
         return f"{label} {side}"
     return f"{label}, {side}"
@@ -117,17 +118,25 @@ class AlertPolicy:
     def __init__(self, cooldown_s: float = config.ALERT_COOLDOWN_S, max_per_frame: int = 1):
         self.cooldown = Cooldown(cooldown_s)
         self.max_per_frame = max_per_frame
+        self.last_urgency: dict[str, tuple[int, bool]] = {}   # key -> (urgency, approaching) last sent
+
+    def _escalated(self, ev: dict) -> bool:
+        """More urgent than what we last said about this object (e.g. it started approaching)."""
+        prev = self.last_urgency.get(ev["key"])
+        return prev is not None and (ev.get("urgency", 1) > prev[0] or (ev.get("approaching") and not prev[1]))
 
     def filter(self, events: list[dict], now: float, stationary: bool = False) -> list[dict]:
         out = []
         for ev in sorted(events, key=lambda e: -e.get("urgency", 1)):
             if stationary and is_minor(ev):
                 continue
-            if not self.cooldown.ready(ev["key"], now):
+            escalated = self._escalated(ev)
+            if not escalated and not self.cooldown.ready(ev["key"], now):
                 continue
             # The same object seen as a different kind (e.g. depth + YOLO) shares a short cooldown.
-            if not self.cooldown.ready(f"kind:{ev['kind']}:{ev.get('side')}", now):
+            if not escalated and not self.cooldown.ready(f"kind:{ev['kind']}:{ev.get('side')}", now):
                 continue
+            self.last_urgency[ev["key"]] = (ev.get("urgency", 1), bool(ev.get("approaching")))
             self.cooldown.mark(ev["key"], now)
             self.cooldown.mark(f"kind:{ev['kind']}:{ev.get('side')}", now)
             out.append(ev)

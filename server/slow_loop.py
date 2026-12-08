@@ -213,9 +213,9 @@ def phrasebook_translate(text: str, target: str = "en") -> str | None:
     low = t.lower().strip(" .:!→←↑↓")
     if low in PHRASEBOOK:
         return PHRASEBOOK[low].get(target, PHRASEBOOK[low]["en"])
-    # Longest known phrase inside the text (handles CJK without spaces).
+    # Longest known phrase inside the text (Arabic / CJK, often written without spaces).
     for key in sorted(PHRASEBOOK, key=len, reverse=True):
-        if len(key) >= 2 and not key.isascii() and key in t:
+        if len(key) >= 2 and guess_script_lang(key) in ("ar", "zh", "ja", "ru") and key in t:
             rest = t.replace(key, "").strip(" .:!→←↑↓")
             meaning = PHRASEBOOK[key].get(target, PHRASEBOOK[key]["en"])
             return f"{meaning} {rest}".strip() if rest else meaning
@@ -259,7 +259,7 @@ def estimate_distance_m(box_h_frac: float, text_h_m: float = 0.075) -> float:
     """
     if box_h_frac <= 0:
         return 10.0
-    return round(max(0.5, min(15.0, text_h_m / (0.93 * box_h_frac))), 1)
+    return float(round(max(0.5, min(15.0, text_h_m / (0.93 * float(box_h_frac)))), 1))
 
 
 def strip_arrows(text: str) -> str:
@@ -570,7 +570,7 @@ class OCR:
         items: list[dict] = []
         for r in self.readers:
             for pts, text, conf in r.readtext(arr, paragraph=False):
-                xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+                xs, ys = [float(p[0]) for p in pts], [float(p[1]) for p in pts]
                 box = (min(xs), min(ys), max(xs), max(ys))
                 # Keep the best reading where two readers saw the same place.
                 dup = next((i for i in items if _overlap(i["box"], box) > 0.5), None)
@@ -578,7 +578,7 @@ class OCR:
                     continue
                 if dup:
                     items.remove(dup)
-                items.append({"text": text, "box": box, "conf": float(conf)})
+                items.append({"text": str(text), "box": box, "conf": float(conf)})
         return items
 
 
