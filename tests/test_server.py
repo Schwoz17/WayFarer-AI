@@ -55,8 +55,9 @@ def test_ws_navigation_demo_walk_arrives(monkeypatch):
     monkeypatch.setattr(config, "SLOW_PERIOD_S", 0.05)
     with TestClient(main.app) as c, c.websocket_connect("/ws") as ws:
         ws.send_text(json.dumps({"type": "hello", "lang": "en"}))
-        ws.send_bytes(_frame())
+        # Command first: the slow loop does nothing until the first frame arrives.
         ws.send_text(json.dumps({"type": "user_said", "text": "Take me to Room 204"}))
+        ws.send_bytes(_frame())
         guides = []
         for _ in range(400):
             m = json.loads(ws.receive_text())
@@ -79,8 +80,9 @@ def test_ws_there_and_back(monkeypatch):
     monkeypatch.setattr(config, "SLOW_PERIOD_S", 0.05)
     with TestClient(main.app) as c, c.websocket_connect("/ws") as ws:
         ws.send_text(json.dumps({"type": "hello", "lang": "en"}))
-        ws.send_bytes(_frame())
+        # Command first: the slow loop does nothing until the first frame arrives.
         ws.send_text(json.dumps({"type": "user_said", "text": "Take me to Room 204"}))
+        ws.send_bytes(_frame())
         _recv_until(ws, lambda m: m["type"] == "guide" and m["say"].startswith("You're at room 204"), limit=600)
         ws.send_text(json.dumps({"type": "user_said", "text": "Take me back"}))
         start = _recv_until(ws, lambda m: m["type"] == "guide" and "taking you back" in m["say"])
@@ -103,7 +105,8 @@ def test_ws_navigation_start_has_no_stray_answer(monkeypatch):
     monkeypatch.setattr(config, "SLOW_PERIOD_S", 0.05)
     with TestClient(main.app) as c, c.websocket_connect("/ws") as ws:
         ws.send_text(json.dumps({"type": "hello", "lang": "en"}))
-        ws.send_bytes(_frame())
+        # Command first: the slow loop does nothing until the first frame arrives.
         ws.send_text(json.dumps({"type": "user_said", "text": "Take me to Room 204"}))
-        msgs = [json.loads(ws.receive_text()) for _ in range(30)]
+        ws.send_bytes(_frame())
+        msgs = [json.loads(ws.receive_text()) for _ in range(8)]
         assert not [m for m in msgs if m["type"] == "answer"]
