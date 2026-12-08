@@ -110,3 +110,15 @@ def test_ws_navigation_start_has_no_stray_answer(monkeypatch):
         ws.send_bytes(_frame())
         msgs = [json.loads(ws.receive_text()) for _ in range(8)]
         assert not [m for m in msgs if m["type"] == "answer"]
+
+
+def test_ws_unsupported_language_tags_english_templates():
+    with TestClient(main.app) as c, c.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"type": "hello", "lang": "yo"}))
+        ws.send_text(json.dumps({"type": "user_said", "text": "help"}))
+        ans = _recv_until(ws, lambda m: m["type"] == "answer")
+        assert ans["lang"] == "en" and ans["say"].startswith("You can say")
+        ws.send_text(json.dumps({"type": "set_lang", "lang": "fr"}))
+        ws.send_text(json.dumps({"type": "user_said", "text": "aide"}))
+        ans = _recv_until(ws, lambda m: m["type"] == "answer")
+        assert ans["lang"] == "fr" and ans["say"].startswith("Dites")

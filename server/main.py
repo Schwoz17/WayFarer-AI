@@ -33,10 +33,11 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import config
+from .alerts import LABELS as ALERT_LANGS
 from .alerts import PRIORITY, AlertPolicy, Stillness, phrase, sanitize_speech
 from .evallog import log_event
 from .fast_loop import FastLoop
-from .i18n import describe_detections, side_words, t
+from .i18n import describe_detections, lang_of, side_words, t
 from .landmarks import LandmarkLog, ReturnTrip, TurnDetector, make_embedder, reverse_route, save_route
 from .navigator import Navigator
 from .slow_loop import SlowLoop, extract_json, sign_sentence
@@ -128,6 +129,12 @@ class Session:
         self.turns = TurnDetector()
         self.ret: ReturnTrip | None = None
 
+    def set_lang(self, lang: str) -> None:
+        self.lang = (lang or self.lang)[:5]
+        self.nav.lang = self.lang
+        if self.ret is not None:
+            self.ret.lang = self.lang
+
     async def send(self, msg: dict) -> None:
         if self.closed:
             return
@@ -152,15 +159,18 @@ class Session:
                 piper = True
             except Exception as e:
                 log_event("error", f"piper: {e}", session=self.id)
-        await self.send({"type": kind, "say": text, "lang": self.lang, "piper": piper, **extra})
+        # Template phrases exist in English and French only; tag the text with the language it
+        # is really in, so the phone picks a matching voice. Model answers are in the user's language.
+        text_lang = extra.pop("text_lang", None) or lang_of(self.lang)
+        await self.send({"type": kind, "say": text, "lang": text_lang, "piper": piper, **extra})
         self.nav.note_spoken(time.monotonic())
         log_event(kind, text, session=self.id, **({"nav": self.nav.state()} if kind == "guide" else {}))
 
     async def alert(self, ev: dict, frame_t: float) -> None:
         text = phrase(ev, self.lang)
         self.nav.note_spoken(time.monotonic())
-        await self.send({"type": "alert", "kind": ev["kind"], "side": ev["side"],
-                         "urgency": ev["urgency"], "say": text, "lang": self.lang, "frame_t": frame_t})
+        await self.send({"type": "alert", "kind": ev["kind"], "side": ev["side"], "urgency": ev["urgency"],
+                         "say": text, "lang": self.lang if self.lang in ALERT_LANGS else "en", "frame_t": frame_t})
         log_event("alert", text, session=self.id, kind=ev["kind"], side=ev["side"],
                   urgency=ev["urgency"], server_ms=round((time.time() * 1000 - frame_t), 1))
 
@@ -177,8 +187,7 @@ class Session:
     async def on_json(self, msg: dict) -> None:
         kind = msg.get("type")
         if kind in ("hello", "set_lang"):
-            self.lang = (msg.get("lang") or self.lang)[:5]
-            self.nav.lang = self.lang
+            self.set_lang(msg.get("lang"))
             if kind == "hello":
                 await self.send({"type": "status", "demo": config.DEMO_MODE, "models": models_status()})
         elif kind == "sensors":
@@ -210,7 +219,7 @@ class Session:
         name = intent["intent"]
         L = self.lang
         if name == "set_lang":
-            self.lang = self.nav.lang = intent["lang"]
+            self.set_lang(intent["lang"])
             await self.send({"type": "lang", "lang": self.lang})
             await self.say("answer", t("lang_set", self.lang))
         elif name == "help":
@@ -260,7 +269,7 @@ class Session:
             await self.say("answer", " ".join(lines) if lines else t("no_signs", L))
         elif obs.get("answer"):
             log_event("latency", "answer", session=self.id, answer_s=round(time.time() - req["t"], 2))
-            await self.say("answer", obs["answer"])
+            await self.say("answer", obs["answer"], text_lang=self.lang)
         elif req["kind"] == "describe":
             await self.say("answer", self.quick_description())
         else:  # free question with no vision model
@@ -399,7 +408,7 @@ class Session:
         log_event("heard", text, session=self.id, lang=lang, prob=round(prob, 2), stt_s=round(time.time() - t0, 2))
         # Follow the language the user actually speaks, when the detector is confident.
         if text and lang != self.lang and prob >= 0.9 and len(text.split()) >= 3 and lang in SUPPORTED_LANGS:
-            self.lang = self.nav.lang = lang
+            self.set_lang(lang)
             await self.send({"type": "lang", "lang": lang})
         await self.on_user_text(text, lang)
 
