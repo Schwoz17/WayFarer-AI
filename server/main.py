@@ -303,20 +303,23 @@ class Session:
                 self.add_landmark(o["landmark"])
 
     def add_landmark(self, lm: dict) -> None:
-        """Log silently for the return trip (embedding computed off the event loop)."""
+        """Log silently for the return trip. The entry is added now; its frame embedding is
+        computed off the event loop and filled in when ready."""
         lm = dict(lm)
         frame = self.frame
         heading, steps = self.sensors.get("heading_deg"), self.sensors.get("steps")
-
-        async def go():
-            emb = await asyncio.get_running_loop().run_in_executor(EMBED_POOL, embed, frame) if frame else None
-            kind, label = lm.pop("kind"), lm.pop("label")
-            entry = self.log.add(kind, label, side=lm.pop("side", None), heading=heading, steps=steps,
-                                 embedding=emb, **lm)
-            if entry:
-                log_event("landmark", f"{kind}: {label}", session=self.id, steps_since_prev=entry["steps_since_prev"],
-                          heading_deg=heading)
-        asyncio.create_task(go())
+        kind, label = lm.pop("kind"), lm.pop("label")
+        entry = self.log.add(kind, label, side=lm.pop("side", None), heading=heading, steps=steps, **lm)
+        if not entry:
+            return
+        log_event("landmark", f"{kind}: {label}", session=self.id, steps_since_prev=entry["steps_since_prev"],
+                  heading_deg=heading)
+        if frame and not config.DEMO_MODE:
+            async def fill():
+                emb = await asyncio.get_running_loop().run_in_executor(EMBED_POOL, embed, frame)
+                if emb is not None:
+                    entry["embedding"] = emb
+            asyncio.create_task(fill())
 
     async def go_back(self) -> None:
         L, now = self.lang, time.monotonic()
