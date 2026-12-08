@@ -52,7 +52,7 @@ PHRASES: dict[str, dict[str, str]] = {
         # return trip
         "back_none": "I have no landmarks from the way in, so I can't take you back. I'll describe what I see instead.",
         "back_start": "Okay, taking you back. {n} landmarks to go. Turn around slowly.",
-        "back_next": "Next: {what}.",
+        "back_next": "Next{steps}: {what}.",
         "back_confirmed": "{what}. Confirmed.",
         "back_done": "You're back at the start.",
         "back_not_found": "I haven't found the {what} yet. Please stop, and turn slowly.",
@@ -103,7 +103,7 @@ PHRASES: dict[str, dict[str, str]] = {
         "still_on_it": "On continue. {last}",
         "back_none": "Je n'ai aucun repère de l'aller, je ne peux pas vous ramener.",
         "back_start": "D'accord, retour. {n} repères. Faites demi-tour lentement.",
-        "back_next": "Ensuite : {what}.",
+        "back_next": "Ensuite{steps} : {what}.",
         "back_confirmed": "{what}. Confirmé.",
         "back_done": "Vous êtes revenu au point de départ.",
         "back_not_found": "Je n'ai pas encore trouvé : {what}. Arrêtez-vous et tournez lentement.",

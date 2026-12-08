@@ -748,3 +748,193 @@ def test_nav_french():
     assert out[0]["say"].startswith("D'accord, direction salle 204")
     out = n.update(_obs(doors=[{"label": "204", "side": "left", "approx_m": 4}]), 1.0)
     assert out[0]["say"] == "La salle 204 est la prochaine porte à votre gauche, à environ 4 mètres."
+
+
+# ---------------------------------------------------------------- landmarks + return trip
+from server import landmarks as lmk  # noqa: E402
+
+
+@pytest.mark.parametrize("a,b,d", [(0, 90, 90), (90, 0, -90), (350, 10, 20), (10, 350, -20), (0, 180, 180),
+                                   (0, 0, 0)])
+def test_heading_delta(a, b, d):
+    assert lmk.heading_delta(a, b) == pytest.approx(d)
+
+
+def test_cosine():
+    assert lmk.cosine([1, 0], [1, 0]) == pytest.approx(1)
+    assert lmk.cosine([1, 0], [0, 1]) == pytest.approx(0)
+    assert lmk.cosine(None, [1]) == 0 and lmk.cosine([1, 2], [1]) == 0 and lmk.cosine([0, 0], [1, 1]) == 0
+
+
+def test_turn_detector():
+    td = lmk.TurnDetector(min_turn=60, settle_s=1.5)
+    assert td.update(90, 0.0) is None
+    assert td.update(100, 1.0) is None            # small wobble
+    assert td.update(180, 2.0) is None            # turning...
+    assert td.update(182, 3.0) is None
+    assert td.update(181, 3.6) == "right"         # settled for 1.5 s
+    assert td.update(180, 4.0) is None            # new reference
+    td.update(95, 5.0)
+    assert td.update(92, 7.0) == "left"
+    assert td.update(None, 8.0) is None
+
+
+def test_turn_detector_wraps_north():
+    td = lmk.TurnDetector()
+    td.update(350, 0.0)
+    td.update(80, 1.0)
+    assert td.update(80, 3.0) == "right"
+
+
+def _demo_log():
+    log = lmk.LandmarkLog()
+    log.start(steps=0, heading=90, embedding=[1.0, 0.0, 0.0])
+    log.add("sign", "Salles 200-220", side="centre", heading=90, steps=10, embedding=[0, 1, 0], arrow="ahead", now=1)
+    log.add("stairs", "stairs up", side="left", heading=90, steps=24, direction="up", now=20)
+    log.add("turn", "turn right", heading=180, steps=40, turn="right", now=40)
+    log.add("door", "room 204", side="right", heading=180, steps=52, now=60)
+    return log
+
+
+def test_log_steps_since_prev_and_public_format():
+    log = _demo_log()
+    pub = log.public()
+    assert [e["steps_since_prev"] for e in pub] == [10, 14, 16, 12]
+    assert pub[1] == {"id": 2, "t": 20, "kind": "stairs", "label": "stairs up", "side": "left", "heading_deg": 90,
+                      "steps_since_prev": 14, "embedding": None, "direction": "up"}
+    assert all(not k.startswith("_") for e in pub for k in e)
+    assert pub[2]["turn"] == "right"
+
+
+def test_log_dedupes_repeats():
+    log = lmk.LandmarkLog()
+    log.start(0, 0)
+    assert log.add("sign", "Exit", now=0.0)
+    assert log.add("sign", "exit", now=5.0, embedding=[1.0]) is None
+    assert log.entries[0]["embedding"] == [1.0]
+    assert log.add("sign", "Exit", now=20.0)
+
+
+def test_reverse_route_swaps_and_shifts_steps():
+    plan = lmk.reverse_route(_demo_log().entries, start_embedding=[1.0, 0.0, 0.0])
+    assert [p["kind"] for p in plan] == ["turn", "stairs", "sign", "start"]
+    assert plan[0]["turn"] == "left"
+    assert plan[1]["direction"] == "down" and plan[1]["side"] == "right"
+    assert [p["steps_expected"] for p in plan] == [12, 16, 14, 10]
+    assert plan[0]["heading_deg"] == 0
+    assert plan[-1]["embedding"] == [1.0, 0.0, 0.0]
+
+
+def test_reverse_route_not_at_last_landmark():
+    log = _demo_log()
+    plan = lmk.reverse_route(log.entries, at_last=False, steps_now=60)
+    assert plan[0]["kind"] == "door" and plan[0]["side"] == "left" and plan[0]["steps_expected"] == 8
+    assert lmk.reverse_route([]) == []
+
+
+def test_describe_targets():
+    assert lmk.describe_target({"kind": "stairs", "side": "right", "direction": "down"}) == \
+        "stairs on your right, going down"
+    assert lmk.describe_target({"kind": "turn", "turn": "left"}) == "turn left"
+    assert lmk.describe_target({"kind": "door", "label": "room 204", "side": "left"}) == "room 204 on your left"
+    assert lmk.describe_target({"kind": "start", "label": "start"}) == "the start"
+    assert lmk.describe_target({"kind": "turn", "turn": "right"}, "fr") == "tournez à droite"
+
+
+def test_matches_observation():
+    obs = {"signs": [{"text": "Salles 200-220 2e étage"}], "doors": [{"label": "204"}], "stairs": {"seen": True}}
+    assert lmk.matches_observation({"kind": "sign", "label": "Salles 200-220"}, obs)
+    assert lmk.matches_observation({"kind": "door", "label": "room 204"}, obs)
+    assert lmk.matches_observation({"kind": "stairs", "label": "stairs up"}, obs)
+    assert not lmk.matches_observation({"kind": "sign", "label": "Sortie"}, obs)
+    assert not lmk.matches_observation({"kind": "lift", "label": "lift"}, obs)
+
+
+def test_return_trip_full():
+    trip = lmk.ReturnTrip(lmk.reverse_route(_demo_log().entries))
+    first = trip.start(0.0, steps=52)[0]
+    assert "3 landmarks" in first and "Next, in about 12 steps: turn left." in first
+    assert trip.update(None, None, 60, 1.0) == []                       # walking, no turn yet
+    assert "Turn left. Confirmed." in trip.update(None, None, 64, 2.0, turn="left")[0]
+    out = trip.update({"stairs": {"seen": True}, "signs": [], "doors": []}, None, 80, 3.0)
+    assert out[0].startswith("Stairs on your right, going down. Confirmed.")
+    out = trip.update({"signs": [{"text": "Salles 200-220"}], "doors": [], "stairs": {}}, None, 94, 4.0)
+    assert "Next, in about 10 steps: the start." in out[0]
+    assert trip.update(None, None, 100, 5.0) == []
+    assert trip.update(None, None, 104, 6.0) == ["You're back at the start."]
+    assert trip.done and not trip.active
+
+
+def test_return_trip_embedding_match_and_not_found():
+    log = lmk.LandmarkLog()
+    log.start(0, 0)
+    log.add("stairs", "stairs up", steps=10, embedding=[0, 1, 0], direction="up", now=0)
+    log.add("door", "room 204", steps=20, now=10)
+    trip = lmk.ReturnTrip(lmk.reverse_route(log.entries))
+    trip.start(0.0, steps=20)
+    # Wrong picture, far past the expected distance: ask to stop and turn.
+    out = trip.update({"signs": [], "doors": [], "stairs": {}}, [1, 0, 0], 50, 1.0)
+    assert out and "haven't found the stairs" in out[0]
+    # Matching picture confirms the stairs.
+    out = trip.update({"signs": [], "doors": [], "stairs": {}}, [0, 1, 0], 51, 2.0)
+    assert "Confirmed" in out[0]
+
+
+def test_return_trip_passes_invisible_sign_by_steps_and_skip():
+    log = lmk.LandmarkLog()
+    log.start(0, 0)
+    log.add("sign", "Exit", steps=10, now=0)
+    log.add("sign", "Toilets", steps=20, now=10)
+    log.add("door", "room 9", steps=30, now=20)
+    trip = lmk.ReturnTrip(lmk.reverse_route(log.entries))
+    trip.start(0.0, steps=30)
+    out = trip.update({"signs": [], "doors": [], "stairs": {}}, None, 46, 1.0)   # 16 >= 1.2*10+4
+    assert out[0].startswith("We should have passed the sign Toilets.")
+    out = trip.skip(2.0, steps=47)
+    assert "the start" in out[0]
+
+
+def test_return_trip_no_way_to_confirm_start_is_honest():
+    log = lmk.LandmarkLog()
+    log.start(None, None)
+    log.add("stairs", "stairs up", now=0, direction="up")
+    log.add("door", "room 204", now=10)
+    trip = lmk.ReturnTrip(lmk.reverse_route(log.entries))
+    trip.start(0.0)
+    out = trip.update({"stairs": {"seen": True}, "signs": [], "doors": []}, None, None, 1.0)
+    assert "last landmark" in out[0] and trip.done
+
+
+def test_return_trip_silence_guard():
+    trip = lmk.ReturnTrip(lmk.reverse_route(_demo_log().entries))
+    trip.start(0.0, 52)
+    assert trip.tick(3.0) == []
+    assert trip.tick(5.5) == ["Next: turn left."]
+
+
+def test_tiny_embedder_similarity():
+    import io as _io
+    from PIL import Image, ImageDraw
+
+    def jpg(color, box):
+        im = Image.new("RGB", (640, 480), color)
+        ImageDraw.Draw(im).rectangle(box, fill=(255, 255, 255))
+        b = _io.BytesIO()
+        im.save(b, "JPEG")
+        return b.getvalue()
+    e = lmk.TinyEmbedder()
+    a, a2, b = e(jpg((40, 80, 160), (100, 100, 300, 300))), e(jpg((42, 82, 158), (105, 100, 305, 300))), \
+        e(jpg((180, 60, 30), (400, 50, 600, 450)))
+    assert len(a) == lmk.TinyEmbedder.dim
+    assert lmk.cosine(a, a2) > 0.9 > lmk.cosine(a, b)
+
+
+def test_save_route_writes_no_frames(tmp_path):
+    p = lmk.save_route(_demo_log(), tmp_path)
+    data = p.read_text()
+    assert "Salles 200-220" in data and "_steps_abs" not in data and "jpeg" not in data.lower()
+
+
+def test_skip_intent():
+    assert voice.parse_intent("skip")["intent"] == "skip"
+    assert voice.parse_intent("found it")["intent"] == "skip"

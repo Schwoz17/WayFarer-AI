@@ -8,3 +8,4 @@ certs/*
 !certs/.gitkeep
 .pytest_cache/
 *.egg-info/
+routes/

@@ -610,10 +610,11 @@ class FakeOCR:
 
     def __init__(self):
         self.i = 0
+        self.reverse = False      # the return trip walks the script backwards
 
     def __call__(self, img=None) -> list[dict]:
         items = self.SCRIPT[self.i % len(self.SCRIPT)]
-        self.i += 1
+        self.i += -1 if self.reverse else 1
         return items
 
 

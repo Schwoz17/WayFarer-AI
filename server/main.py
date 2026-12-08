@@ -37,6 +37,7 @@ from .alerts import PRIORITY, AlertPolicy, Stillness, phrase, sanitize_speech
 from .evallog import log_event
 from .fast_loop import FastLoop
 from .i18n import describe_detections, side_words, t
+from .landmarks import LandmarkLog, ReturnTrip, TurnDetector, make_embedder, reverse_route, save_route
 from .navigator import Navigator
 from .slow_loop import SlowLoop, extract_json, sign_sentence
 from .voice import FakeTranscriber, PiperTTS, Transcriber, parse_intent
@@ -57,12 +58,26 @@ FRAME, AUDIO, TTS = 0x01, 0x02, 0x03
 FAST_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="fast")
 SLOW_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="slow")
 VOICE_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="voice")
+EMBED_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="embed")
 MODEL_ERRORS: dict[str, str] = {}
 SUPPORTED_LANGS = {"en", "fr", "es", "pt", "de", "ar", "yo", "ha", "ig", "sw", "zh", "ja"}
 
 # Shared, lazily loaded models.
 _STT: dict = {}
 PIPER: dict = {"tts": None}
+_EMBED: dict = {}
+
+
+def embed(jpeg: bytes) -> list[float] | None:
+    """Frame embedding for landmark matching. None in DEMO_MODE (fake frames would all 'match')."""
+    if config.DEMO_MODE or not jpeg:
+        return None
+    if "e" not in _EMBED:
+        _EMBED["e"] = make_embedder()
+    try:
+        return _EMBED["e"](jpeg)
+    except Exception:
+        return None
 
 
 def transcribe(wav: bytes) -> tuple[str, str, float]:
@@ -109,7 +124,9 @@ class Session:
         self.announced: dict[str, float] = {}  # sign text -> when it was last spoken
         start_floor = int(config.START_FLOOR) if config.START_FLOOR.strip().lstrip("-").isdigit() else None
         self.nav = Navigator(lang=self.lang, current_floor=start_floor)
-        self.landmarks: list[dict] = []
+        self.log = LandmarkLog()
+        self.turns = TurnDetector()
+        self.ret: ReturnTrip | None = None
 
     async def send(self, msg: dict) -> None:
         if self.closed:
@@ -166,7 +183,15 @@ class Session:
                 await self.send({"type": "status", "demo": config.DEMO_MODE, "models": models_status()})
         elif kind == "sensors":
             self.sensors = msg
-            self.still.update(msg.get("steps"), time.monotonic())
+            now = time.monotonic()
+            self.still.update(msg.get("steps"), now)
+            if self.log.start_steps is None and msg.get("steps") is not None and not self.log.entries:
+                self.log.start_steps = msg.get("steps")
+            turn = self.turns.update(msg.get("heading_deg"), now)
+            if turn and self.nav.active:
+                self.add_landmark({"kind": "turn", "label": f"turn {turn}", "turn": turn})
+            if self.ret is not None:
+                await self.speak_return(self.ret.update(None, None, msg.get("steps"), now, turn=turn))
         elif kind == "user_said":
             await self.on_user_text(msg.get("text", ""), msg.get("lang") or self.lang)
         elif kind == "played":
@@ -201,7 +226,7 @@ class Session:
                 self.request_slow("ask", intent["question"])
             else:
                 await self.say("answer", t("no_vision", L) + " " + self.quick_description())
-        elif name in ("go_to", "go_back", "stop", "resume", "where", "save_route", "set_floor"):
+        elif name in ("go_to", "go_back", "stop", "resume", "where", "save_route", "set_floor", "skip"):
             await self.on_nav_intent(intent, text)
         else:
             await self.say("answer", t("not_understood", L))
@@ -224,6 +249,8 @@ class Session:
 
     async def answer_request(self, req: dict, obs: dict) -> None:
         L = self.lang
+        if req["kind"] == "nav":        # "look now" when navigation starts: the navigator speaks
+            return
         if req["kind"] == "read":
             lines = [sign_sentence(s, L) for s in obs["signs"]]
             lines += [t("door_passing", L, seen=d["label"], side=side_words(d["side"], L)).split(".")[0] + "."
@@ -240,12 +267,21 @@ class Session:
             await self.say("answer", t("no_vision", L) + " " + self.quick_description())
 
     async def on_observation(self, obs: dict) -> None:
-        """Navigator first; then any other new sign is read out in the user's language."""
+        """Return trip or navigator first; then any other new sign is read out in the user's language."""
         now = time.time()
+        if self.ret is not None:
+            emb = await asyncio.get_running_loop().run_in_executor(EMBED_POOL, embed, self.frame)
+            await self.speak_return(self.ret.update(obs, emb, self.sensors.get("steps"), time.monotonic()))
+            return
         outs = self.nav.update(obs, time.monotonic()) if self.nav.active else []
         for o in outs:
-            if o.get("landmark", {}).get("kind") == "sign":
-                self.announced[o["landmark"]["label"].lower()] = now
+            lm = o.get("landmark") or {}
+            if lm.get("kind") == "sign":
+                self.announced[lm["label"].lower()] = now
+            if lm.get("kind") in ("stairs", "lift"):    # the sign that showed them was just covered
+                for s in obs["signs"]:
+                    if s.get("place") == lm["kind"]:
+                        self.announced[s["text"].lower()] = now
         await self.speak_nav(outs)
         if self.nav.arrived and outs:
             log_event("trip", "arrived", session=self.id, goal=self.nav.goal.chain())
@@ -256,6 +292,7 @@ class Session:
             if now - self.announced.get(key, 0) > 30:
                 self.announced[key] = now
                 await self.say("guide", sign_sentence(s, self.lang))
+                self.add_landmark({"kind": "sign", "label": s["text"], "side": s.get("side"), "arrow": s.get("arrow")})
                 break      # one at a time; the next observation brings the rest
 
     async def speak_nav(self, outs: list[dict]) -> None:
@@ -266,18 +303,74 @@ class Session:
                 self.add_landmark(o["landmark"])
 
     def add_landmark(self, lm: dict) -> None:
-        self.landmarks.append(dict(lm, t=time.time(), heading_deg=self.sensors.get("heading_deg"),
-                                   steps=self.sensors.get("steps")))
+        """Log silently for the return trip (embedding computed off the event loop)."""
+        lm = dict(lm)
+        frame = self.frame
+        heading, steps = self.sensors.get("heading_deg"), self.sensors.get("steps")
+
+        async def go():
+            emb = await asyncio.get_running_loop().run_in_executor(EMBED_POOL, embed, frame) if frame else None
+            kind, label = lm.pop("kind"), lm.pop("label")
+            entry = self.log.add(kind, label, side=lm.pop("side", None), heading=heading, steps=steps,
+                                 embedding=emb, **lm)
+            if entry:
+                log_event("landmark", f"{kind}: {label}", session=self.id, steps_since_prev=entry["steps_since_prev"],
+                          heading_deg=heading)
+        asyncio.create_task(go())
+
+    async def go_back(self) -> None:
+        L, now = self.lang, time.monotonic()
+        if not self.log.entries:
+            await self.say("guide", t("back_none", L))
+            await self.describe()
+            return
+        at_last = self.nav.arrived or not self.nav.active
+        self.nav.stop()
+        plan = reverse_route(self.log.entries, at_last=at_last, steps_now=self.sensors.get("steps"),
+                             start_embedding=self.log.start_embedding)
+        self.ret = ReturnTrip(plan, L)
+        if self.slow.fake_ocr is not None:
+            self.slow.fake_ocr.reverse = True
+        log_event("trip", "return started", session=self.id, targets=[p["label"] for p in plan])
+        for line in self.ret.start(now, self.sensors.get("steps")):
+            await self.say("guide", line)
+
+    async def speak_return(self, lines: list[str]) -> None:
+        for line in lines:
+            await self.say("guide", line)
+        if self.ret is not None and self.ret.done:
+            log_event("trip", "return finished", session=self.id)
+            self.ret = None
+            self.log.start(self.sensors.get("steps"), self.sensors.get("heading_deg"))   # new trip from here
+            if self.slow.fake_ocr is not None:
+                self.slow.fake_ocr.reverse = False
 
     async def on_nav_intent(self, intent: dict, text: str) -> None:
         name, now, L = intent["intent"], time.monotonic(), self.lang
         if name == "go_to":
+            self.ret = None
+            if not self.log.entries:   # a fresh trip starts here
+                frame = self.frame
+                emb = await asyncio.get_running_loop().run_in_executor(EMBED_POOL, embed, frame) if frame else None
+                self.log.start(self.sensors.get("steps"), self.sensors.get("heading_deg"), emb)
             await self.speak_nav(self.nav.start(intent, now))
             log_event("trip", "navigation started", session=self.id, goal=self.nav.goal.chain())
             self.request_slow("nav")
         elif name == "stop":
             self.nav.stop()
+            self.ret = None
             await self.say("answer", t("stopped", L))
+        elif name == "go_back":
+            await self.go_back()
+        elif name == "skip":
+            if self.ret is not None:
+                await self.speak_return(self.ret.skip(now, self.sensors.get("steps")))
+            else:
+                await self.say("answer", t("not_navigating", L))
+        elif name == "save_route":
+            path = await asyncio.get_running_loop().run_in_executor(None, save_route, self.log)
+            log_event("trip", f"route saved to {path.name}", session=self.id)
+            await self.say("answer", t("route_saved", L))
         elif name == "resume":
             outs = self.nav.resume(now)
             await (self.speak_nav(outs) if outs else self.say("answer", t("not_navigating", L)))
@@ -365,6 +458,8 @@ class Session:
             await asyncio.sleep(0.5)
             await self.send({"type": "hb", "t": time.time()})
             await self.speak_nav(self.nav.tick(time.monotonic()))
+            if self.ret is not None:
+                await self.speak_return(self.ret.tick(time.monotonic()))
             if self.nav.wants_llm() and self.slow.ollama is not None and self.slow.ollama.available:
                 asyncio.create_task(self.ask_llm())
             now = time.monotonic()

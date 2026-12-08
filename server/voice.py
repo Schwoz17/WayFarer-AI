@@ -170,6 +170,9 @@ def parse_intent(text: str) -> dict:
         return {"intent": "stop"}
     if len(words) <= 3 and _has(t, "resume", "continue", "carry on", "go on", "reprends", "continue"):
         return {"intent": "resume"}
+    if len(words) <= 4 and _has(t, "skip", "next landmark", "found it", "got it", "passed it", "suivant",
+                                 "passe", "trouvé"):
+        return {"intent": "skip"}
     if _has(t, "take me back", "go back", "back the way", "way we came", "way i came", "return to the start",
             "back to the start", "back to where", "retrace", "ramène-moi", "ramene-moi", "ramène moi",
             "retour", "revenir", "llévame de vuelta", "volver"):
