@@ -36,7 +36,8 @@ from . import config
 from .alerts import PRIORITY, AlertPolicy, Stillness, phrase, sanitize_speech
 from .evallog import log_event
 from .fast_loop import FastLoop
-from .i18n import describe_detections, t
+from .i18n import describe_detections, side_words, t
+from .slow_loop import SlowLoop, sign_sentence
 from .voice import FakeTranscriber, PiperTTS, Transcriber, parse_intent
 
 config.apply_offline_env()
@@ -100,6 +101,11 @@ class Session:
         self.still = Stillness()
         self.fast_error_told = 0.0
         self.last_spoken = ""
+        self.slow = SlowLoop()
+        self.slow_wake = asyncio.Event()
+        self.requests: list[dict] = []        # user questions waiting for the slow loop
+        self.last_obs: dict | None = None
+        self.announced: dict[str, float] = {}  # sign text -> when it was last spoken
 
     async def send(self, msg: dict) -> None:
         if self.closed:
@@ -181,15 +187,59 @@ class Session:
             await self.say("answer", self.last_spoken or t("nothing_to_repeat", L))
         elif name == "describe":
             await self.describe()
-        elif name in ("go_to", "go_back", "stop", "resume", "where", "save_route", "read_signs", "ask"):
+        elif name == "read_signs":
+            self.request_slow("read")
+        elif name == "ask":
+            if self.slow.vision_ready():
+                self.request_slow("ask", intent["question"])
+            else:
+                await self.say("answer", t("no_vision", L) + " " + self.quick_description())
+        elif name in ("go_to", "go_back", "stop", "resume", "where", "save_route"):
             await self.on_nav_intent(intent, text)
         else:
             await self.say("answer", t("not_understood", L))
 
-    async def describe(self) -> None:
-        """'What's in front of me?' from the fast loop's latest detections."""
+    def quick_description(self) -> str:
+        """'What's in front of me?' from the fast loop's latest detections (instant)."""
         seen = self.fast.last_seen if time.time() - self.fast.last_seen_t < 2.0 else []
-        await self.say("answer", describe_detections(seen, self.lang))
+        return describe_detections(seen, self.lang)
+
+    async def describe(self) -> None:
+        if self.slow.vision_ready():
+            self.request_slow("describe", "What is in front of me? Mention obstacles, doors, people and signs.")
+        else:
+            await self.say("answer", self.quick_description())
+
+    def request_slow(self, kind: str, question: str | None = None) -> None:
+        """Ask the slow loop to look now (a user question jumps the 2.5 s timer)."""
+        self.requests.append({"kind": kind, "question": question, "t": time.time()})
+        self.slow_wake.set()
+
+    async def answer_request(self, req: dict, obs: dict) -> None:
+        L = self.lang
+        if req["kind"] == "read":
+            lines = [sign_sentence(s, L) for s in obs["signs"]]
+            lines += [t("door_passing", L, seen=d["label"], side=side_words(d["side"], L)).split(".")[0] + "."
+                      for d in obs["doors"]]
+            for s in obs["signs"]:
+                self.announced[s["text"].lower()] = time.time()
+            await self.say("answer", " ".join(lines) if lines else t("no_signs", L))
+        elif obs.get("answer"):
+            log_event("latency", "answer", session=self.id, answer_s=round(time.time() - req["t"], 2))
+            await self.say("answer", obs["answer"])
+        elif req["kind"] == "describe":
+            await self.say("answer", self.quick_description())
+        else:  # free question with no vision model
+            await self.say("answer", t("no_vision", L) + " " + self.quick_description())
+
+    async def on_observation(self, obs: dict) -> None:
+        """Speak signs we have not mentioned in the last 30 s (translated into the user's language)."""
+        now = time.time()
+        for s in obs["signs"]:
+            key = s["text"].lower()
+            if now - self.announced.get(key, 0) > 30:
+                self.announced[key] = now
+                await self.say("guide", sign_sentence(s, self.lang))
 
     async def on_nav_intent(self, intent: dict, text: str) -> None:
         await self.say("answer", t("not_understood", self.lang))
@@ -213,6 +263,32 @@ class Session:
         await self.on_user_text(text, lang)
 
     # ---- background tasks ------------------------------------------------
+    async def slow_task(self) -> None:
+        """Understanding loop: OCR + vision model every SLOW_PERIOD_S, or at once on a question."""
+        loop = asyncio.get_running_loop()
+        while not self.closed:
+            try:
+                await asyncio.wait_for(self.slow_wake.wait(), timeout=config.SLOW_PERIOD_S)
+            except asyncio.TimeoutError:
+                pass
+            self.slow_wake.clear()
+            if self.closed or self.frame is None:
+                continue
+            req = self.requests.pop(0) if self.requests else None
+            if self.requests:
+                self.slow_wake.set()
+            question = req["question"] if req else None
+            obs = await loop.run_in_executor(SLOW_POOL, self.slow.observe, self.frame, self.lang, question,
+                                             True)
+            self.last_obs = obs
+            if obs["signs"] or obs["doors"] or obs.get("answer"):
+                log_event("observation", "; ".join(s["text"] for s in obs["signs"]), session=self.id,
+                          doors=[d["label"] for d in obs["doors"]], source=obs.get("source"),
+                          latency_s=obs.get("latency_s"))
+            if req:
+                await self.answer_request(req, obs)
+            await self.on_observation(obs)
+
     async def fast_task(self) -> None:
         """Safety loop: always the newest frame, never waits on anything slow."""
         loop = asyncio.get_running_loop()
@@ -249,7 +325,7 @@ class Session:
                 await self.send({"type": "stats", "fps": self.fps})
 
     def tasks(self) -> list:
-        return [("heartbeat", self.heartbeat), ("fast", self.fast_task)]
+        return [("heartbeat", self.heartbeat), ("fast", self.fast_task), ("slow", self.slow_task)]
 
     async def guarded(self, name: str, factory) -> None:
         """Run a background loop forever: log and restart it if it crashes."""
@@ -269,7 +345,13 @@ class Session:
 def models_status() -> str:
     if config.DEMO_MODE:
         return "fake models"
-    return FastLoop.models_status() + ("" if not MODEL_ERRORS else " | errors: " + "; ".join(MODEL_ERRORS))
+    parts = [FastLoop.models_status(), "OCR" if "ocr" in SlowLoop._shared else "no OCR"]
+    ol = SlowLoop._shared.get("ollama")
+    if ol is not None and ol.available:
+        parts.append(f"{ol.model}{'' if ol.vision else ' (no vision)'}")
+    if "stt" in _STT:
+        parts.append("STT")
+    return " + ".join(parts) + ("" if not MODEL_ERRORS else " | not loaded: " + ", ".join(MODEL_ERRORS))
 
 
 async def preload_models() -> None:
@@ -280,13 +362,15 @@ async def preload_models() -> None:
 
     async def load(name, fn, pool):
         try:
-            await loop.run_in_executor(pool, fn)
-            print(f"[models] {name} ready")
+            info = await loop.run_in_executor(pool, fn)
+            print(f"[models] {name} ready" + (f": {info}" if isinstance(info, str) else ""))
         except Exception as e:
             MODEL_ERRORS[name] = str(e)
             print(f"[models] {name} FAILED: {e}")
     asyncio.create_task(load("fast loop", FastLoop.load_models, FAST_POOL))
     asyncio.create_task(load("speech to text", load_stt, VOICE_POOL))
+    asyncio.create_task(load("ocr", SlowLoop.load_models, SLOW_POOL))
+    asyncio.create_task(load("vision model", SlowLoop.warm_up_vlm, SLOW_POOL))
     if config.PIPER_VOICE:
         asyncio.create_task(load("piper", load_piper, VOICE_POOL))
 

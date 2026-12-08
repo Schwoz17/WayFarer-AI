@@ -16,8 +16,9 @@ PHRASES: dict[str, dict[str, str]] = {
         "thinking": "Let me look.",
         "no_vision": "I can't describe the scene right now. The vision model is not running.",
         "no_signs": "I can't read any signs right now. Try turning slowly.",
-        "sign_says": "Sign{where}: {text}.",
-        "sign_says_tr": "The sign says {text}{meaning}{where}.",
+        "sign_says": "Sign: {text}, {where}.",
+        "sign_says_tr": "The sign says {text}, {meaning}, {where}.",
+        "sign_says_script": "Sign in {language}: {meaning}, {where}.",
         "nothing_to_repeat": "I haven't said anything yet.",
         "stopped": "Guidance stopped. Tell me where to go when you are ready.",
         "resumed": "Okay, carrying on.",
@@ -68,8 +69,9 @@ PHRASES: dict[str, dict[str, str]] = {
         "thinking": "Je regarde.",
         "no_vision": "Je ne peux pas décrire la scène pour le moment.",
         "no_signs": "Je ne lis aucun panneau. Tournez lentement.",
-        "sign_says": "Panneau{where} : {text}.",
-        "sign_says_tr": "Le panneau dit {text}{meaning}{where}.",
+        "sign_says": "Panneau : {text}, {where}.",
+        "sign_says_tr": "Le panneau dit {text}, {meaning}, {where}.",
+        "sign_says_script": "Panneau en {language} : {meaning}, {where}.",
         "nothing_to_repeat": "Je n'ai encore rien dit.",
         "stopped": "Guidage arrêté. Dites-moi où aller quand vous êtes prêt.",
         "resumed": "D'accord, on continue.",
@@ -114,6 +116,12 @@ SIDE_WORDS = {
     "fr": {"left": "à votre gauche", "right": "à votre droite", "centre": "droit devant",
            "slightly left": "légèrement à gauche", "slightly right": "légèrement à droite", "": ""},
 }
+DIRECTION_WORDS = {
+    "en": {"left": "to the left", "right": "to the right", "ahead": "straight ahead", "up": "upstairs",
+           "down": "downstairs", "pos_left": "on your left", "pos_right": "on your right", "pos_centre": "ahead"},
+    "fr": {"left": "à gauche", "right": "à droite", "ahead": "tout droit", "up": "en haut", "down": "en bas",
+           "pos_left": "sur votre gauche", "pos_right": "sur votre droite", "pos_centre": "devant vous"},
+}
 PLACE_WORDS = {
     "en": {"toilet": "toilets", "exit": "exit", "lift": "lift", "stairs": "stairs", "reception": "reception",
            "entrance": "entrance"},
@@ -148,6 +156,22 @@ def t(key: str, lang: str = "en", **kw) -> str:
 def side_words(side: str | None, lang: str = "en") -> str:
     lang = lang_of(lang)
     return SIDE_WORDS[lang].get(side or "", SIDE_WORDS["en"].get(side or "", side or ""))
+
+
+LANGUAGE_NAMES = {
+    "en": {"en": "English", "fr": "French", "es": "Spanish", "de": "German", "pt": "Portuguese", "ar": "Arabic",
+           "zh": "Chinese", "ja": "Japanese", "ru": "Russian", "ko": "Korean"},
+    "fr": {"en": "anglais", "fr": "français", "es": "espagnol", "de": "allemand", "pt": "portugais",
+           "ar": "arabe", "zh": "chinois", "ja": "japonais", "ru": "russe", "ko": "coréen"},
+}
+
+
+def language_name(code: str, lang: str = "en") -> str:
+    return LANGUAGE_NAMES[lang_of(lang)].get(code, code)
+
+
+def direction_words(key: str, lang: str = "en") -> str:
+    return DIRECTION_WORDS[lang_of(lang)].get(key, DIRECTION_WORDS["en"].get(key, ""))
 
 
 def place_word(place: str, lang: str = "en") -> str:

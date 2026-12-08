@@ -407,3 +407,141 @@ def test_i18n_fallback_to_english():
     assert i18n.t("keep_going", "fr") == "Continuez tout droit."
     assert i18n.t("door_target", "en", room="204", side="on your right", dist="") == \
         "Room 204 is the next door on your right."
+
+
+# ---------------------------------------------------------------- slow loop parsing
+from server import slow_loop as sl  # noqa: E402
+
+
+@pytest.mark.parametrize("text,rooms", [
+    ("Room 204", ["204"]), ("204", ["204"]), ("Salle 312", ["312"]), ("B12", ["B12"]),
+    ("Rooms 200-220", []), ("Toilettes", []), ("Office 2B", ["2B"]), ("Exit", []),
+])
+def test_parse_room_numbers(text, rooms):
+    assert sl.parse_room_numbers(text) == rooms
+
+
+@pytest.mark.parametrize("text,rng", [
+    ("Rooms 200 to 220", (200, 220)), ("Salles 200-220", (200, 220)), ("200–220 →", (200, 220)),
+    ("Raum 310 bis 330", (310, 330)), ("Rooms 220-200", (200, 220)), ("Open 0800-1700", None),
+    ("Room 204", None),
+])
+def test_parse_room_range(text, rng):
+    assert sl.parse_room_range(text) == rng
+
+
+@pytest.mark.parametrize("text,arrow", [
+    ("Sortie →", "right"), ("← Toilets", "left"), ("Exit ↑", "ahead"), ("Rooms 200-220 upstairs", "up"),
+    ("Toilettes à gauche", "left"), ("Salles 300, à droite", "right"), ("Reception", None),
+])
+def test_detect_arrow(text, arrow):
+    assert sl.detect_arrow(text) == arrow
+
+
+@pytest.mark.parametrize("text,floor", [("2e étage", 2), ("Floor 3", 3), ("Level 1", 1), ("1st floor", 1),
+                                        ("Niveau 0", 0), ("Room 204", None)])
+def test_parse_floor_text(text, floor):
+    assert sl.parse_floor_text(text) == floor
+
+
+@pytest.mark.parametrize("text,lang", [("Sortie", "fr"), ("مخرج", "ar"), ("出口", "zh"), ("トイレ", "ja"),
+                                       ("Exit", "en"), ("Salida", "es")])
+def test_guess_script_lang(text, lang):
+    assert sl.guess_script_lang(text) == lang
+
+
+@pytest.mark.parametrize("text,target,meaning", [
+    ("Sortie", "en", "exit"), ("Toilettes", "en", "toilets"), ("مخرج", "en", "exit"), ("出口", "en", "exit"),
+    ("非常口", "en", "emergency exit"), ("Salles 200-220", "en", "rooms 200-220"), ("2e étage", "en", "floor 2"),
+    ("Exit", "fr", "sortie"), ("Bonjour", "en", None),
+])
+def test_phrasebook(text, target, meaning):
+    assert sl.phrasebook_translate(text, target) == meaning
+
+
+def test_place_from_text():
+    assert sl.place_from_text("Sortie") == "exit"
+    assert sl.place_from_text("トイレ") == "toilet"
+    assert sl.place_from_text("Escalier B") == "stairs"
+    assert sl.place_from_text("Room 204") is None
+
+
+def test_distance_estimate_monotonic():
+    assert sl.estimate_distance_m(0.02) > sl.estimate_distance_m(0.05) > sl.estimate_distance_m(0.2)
+    assert 0.5 <= sl.estimate_distance_m(0.9) and sl.estimate_distance_m(0.0001) <= 15
+
+
+def test_extract_json_variants():
+    assert sl.extract_json('{"a": 1}') == {"a": 1}
+    assert sl.extract_json('Sure!\n```json\n{"a": {"b": [1, 2]}}\n```') == {"a": {"b": [1, 2]}}
+    assert sl.extract_json('{"a": [1, 2,],}') == {"a": [1, 2]}
+    assert sl.extract_json("no json here") is None
+    assert sl.extract_json("") is None
+
+
+def test_group_lines_joins_stacked_sign_but_not_doors():
+    items = [{"text": "Salles 200-220", "box": (250, 60, 420, 88)},
+             {"text": "2e étage", "box": (270, 92, 400, 118)},
+             {"text": "204", "box": (520, 180, 556, 192)}]
+    blocks = sl.group_lines(items)
+    assert [b["text"] for b in blocks] == ["Salles 200-220 2e étage", "204"]
+
+
+def test_observation_from_ocr():
+    items = [{"text": "Salles 200-220", "box": (250, 60, 420, 88), "conf": 0.9},
+             {"text": "2e étage", "box": (270, 92, 400, 118), "conf": 0.9},
+             {"text": "204", "box": (520, 180, 556, 192), "conf": 0.9},
+             {"text": "Escalier ←", "box": (20, 100, 150, 130), "conf": 0.8},
+             {"text": "noise", "box": (0, 0, 10, 10), "conf": 0.1}]
+    obs = sl.observation_from_ocr(items, 640, 480, "en")
+    assert obs["doors"] == [{"label": "204", "side": "right", "approx_m": obs["doors"][0]["approx_m"]}]
+    sign = next(s for s in obs["signs"] if s.get("rooms"))
+    assert sign["rooms"] == [200, 220] and sign["floor"] == 2 and sign["lang"] == "fr"
+    assert sign["meaning"] == "rooms 200-220 floor 2"
+    assert obs["stairs"]["seen"] and obs["stairs"]["side"] == "left"
+    assert all(s["text"] != "noise" for s in obs["signs"])
+
+
+def test_merge_vlm_adds_meaning_doors_stairs_answer():
+    obs = sl.observation_from_ocr([{"text": "Sortie", "box": (300, 50, 400, 80), "conf": 0.9}], 640, 480, "en")
+    vlm = {"signs": [{"text": "Sortie", "lang": "fr", "meaning": "Way out", "arrow": "right"},
+                     {"text": "Accueil", "meaning": "Reception", "side": "on the left"}],
+           "doors": [{"label": "204", "side": "right", "approx_m": "3"}, {"label": "a door", "side": "left"}],
+           "stairs": {"seen": True, "side": "left", "approx_m": 6, "direction": "up"},
+           "landmarks": ["vending machine"], "answer": "A corridor with doors on the right."}
+    out = sl.merge_vlm(obs, vlm)
+    assert out["source"] == "ocr+vlm"
+    sortie = next(s for s in out["signs"] if s["text"] == "Sortie")
+    assert sortie["meaning"] == "Way out" and sortie["arrow"] == "right"
+    acc = next(s for s in out["signs"] if s["text"] == "Accueil")
+    assert acc["side"] == "left" and acc["place"] == "reception"
+    assert out["doors"] == [{"label": "204", "side": "right", "approx_m": 3.0}]
+    assert out["stairs"]["direction"] == "up" and out["answer"].startswith("A corridor")
+    assert sl.merge_vlm(obs, None) == obs
+    assert sl.merge_vlm(obs, {"signs": "garbage", "doors": [1, None]})["doors"] == []
+
+
+def test_sign_sentences():
+    fr = {"text": "Sortie →", "lang": "fr", "meaning": "exit", "arrow": "right", "side": "centre"}
+    assert sl.sign_sentence(fr, "en") == "The sign says Sortie, exit, to the right."
+    en = {"text": "Rooms 200-220", "lang": "en", "meaning": None, "arrow": None, "side": "left"}
+    assert sl.sign_sentence(en, "en") == "Sign: Rooms 200 to 220, on your left."
+    ar = {"text": "مخرج", "lang": "ar", "meaning": "exit", "arrow": None, "side": "centre"}
+    assert sl.sign_sentence(ar, "en") == "Sign in Arabic: exit, ahead."
+    assert sl.sign_sentence(ar, "fr") == "Panneau en arabe : exit, devant vous."
+
+
+def test_vlm_prompt_mentions_language_and_safety():
+    p = sl.build_vlm_prompt("fr", ["Sortie"], "Is anyone at the desk?")
+    assert "French" in p and "Sortie" in p and "safe to cross" in p and "Is anyone at the desk?" in p
+
+
+def test_fake_ocr_demo_walk():
+    loop = sl.SlowLoop(demo=True)
+    seen_doors, seen_signs = [], []
+    for _ in range(len(sl.FakeOCR.SCRIPT)):
+        o = loop.observe(b"", "en")
+        seen_doors += [d["label"] for d in o["doors"]]
+        seen_signs += [s["text"] for s in o["signs"]]
+    assert seen_doors[:4] == ["201", "202", "203", "204"]
+    assert any("Salles" in s for s in seen_signs) and any("Sortie" in s for s in seen_signs)
