@@ -1,0 +1,8 @@
+# Core server: enough for DEMO_MODE=1 (no ML models).
+fastapi>=0.110
+uvicorn[standard]>=0.29
+cryptography>=42
+numpy>=1.26
+pillow>=10
+pytest>=8
+httpx>=0.27          # only for tests (FastAPI TestClient)

@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#000000">
+<title>Wayfarer AI</title>
+<style>
+  :root { --fg: #fff; --bg: #000; --accent: #ffd400; --warn: #ff4d4d; --ok: #39d353; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  #start, #talk { flex: 1; width: 100%; border: 0; margin: 0; font-weight: 800;
+    font-size: clamp(28px, 9vw, 64px); color: #000; background: var(--accent);
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  #talk { background: #111; color: var(--accent); border: 6px solid var(--accent); border-radius: 0; }
+  #talk.recording { background: var(--warn); color: #fff; border-color: #fff; }
+  #talk.lost { background: #400; color: #fff; }
+  #main { display: none; flex: 1; flex-direction: column; min-height: 0; }
+  #bar { display: flex; gap: 8px; align-items: center; padding: 6px 8px; font-size: 14px;
+    background: #111; flex-wrap: wrap; }
+  #bar .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--warn); display: inline-block; }
+  #bar .dot.on { background: var(--ok); }
+  #say { font-size: 22px; padding: 10px 12px; min-height: 3.2em; background: #0b0b0b;
+    border-top: 1px solid #333; }
+  #say .alert { color: var(--warn); font-weight: 700; }
+  #helper { background: #0b0b0b; padding: 6px 8px 10px; border-top: 1px solid #333; }
+  #helper summary { font-size: 14px; color: #aaa; }
+  #helper form { display: flex; gap: 6px; margin-top: 6px; }
+  #helper input { flex: 1; font-size: 16px; padding: 8px; }
+  #helper button, #helper select { font-size: 15px; padding: 8px; }
+  #quick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  #log { font: 12px/1.35 ui-monospace, monospace; max-height: 22vh; overflow: auto; color: #bbb;
+    white-space: pre-wrap; margin-top: 6px; }
+  video { display: none; }
+  #preview { width: 96px; height: 72px; object-fit: cover; border: 1px solid #333; }
+  .sr { position: absolute; left: -9999px; }
+</style>
+</head>
+<body>
+  <button id="start" aria-label="Start Wayfarer. Tap to begin.">Start Wayfarer</button>
+
+  <div id="main">
+    <div id="bar" aria-hidden="true">
+      <span class="dot" id="dot"></span><span id="conn">connecting…</span>
+      <span id="fps">0 fps</span><span id="lat"></span><span id="mode"></span>
+      <video id="video" playsinline muted autoplay></video>
+      <canvas id="preview" width="96" height="72"></canvas>
+    </div>
+    <button id="talk" aria-label="Talk. Tap, then speak. Tap again to stop.">TAP TO TALK</button>
+    <div id="say" aria-live="polite"></div>
+    <details id="helper">
+      <summary>Sighted helper / testing tools</summary>
+      <form id="typed">
+        <input id="cmd" placeholder="Type a command, e.g. Take me to Room 204" autocomplete="off">
+        <button type="submit">Send</button>
+      </form>
+      <div id="quick">
+        <button data-cmd="Take me to Room 204">Room 204</button>
+        <button data-cmd="What's in front of me?">In front?</button>
+        <button data-cmd="Read the signs">Signs</button>
+        <button data-cmd="Take me back">Back</button>
+        <button data-cmd="Where am I?">Where?</button>
+        <button data-cmd="Stop">Stop</button>
+        <select id="lang" aria-label="Language">
+          <option value="en">English</option><option value="fr">Français</option>
+          <option value="es">Español</option><option value="pt">Português</option>
+          <option value="de">Deutsch</option><option value="ar">العربية</option>
+          <option value="yo">Yorùbá</option><option value="ha">Hausa</option>
+          <option value="ig">Igbo</option><option value="sw">Kiswahili</option>
+          <option value="zh">中文</option><option value="ja">日本語</option>
+        </select>
+        <button id="mute" type="button">Mute tones</button>
+      </div>
+      <div id="log"></div>
+    </details>
+  </div>
+<script src="app.js"></script>
+</body>
+</html>

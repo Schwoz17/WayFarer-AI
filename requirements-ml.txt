@@ -1,0 +1,12 @@
+# ML models for the real (non-demo) run. Install after requirements.txt.
+# On Windows without an NVIDIA GPU this pulls the CPU build of torch, which works.
+-r requirements.txt
+torch>=2.2
+torchvision>=0.17
+ultralytics>=8.3          # YOLO detector (fast loop)
+transformers>=4.45        # Depth Anything V2 Small + CLIP embeddings
+huggingface_hub>=0.24
+easyocr>=1.7              # multi-language OCR (slow loop)
+faster-whisper>=1.0       # speech to text (includes Silero VAD filter)
+# Optional server-side TTS (the phone's speechSynthesis is the default):
+# piper-tts>=1.2
