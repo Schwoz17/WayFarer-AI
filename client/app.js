@@ -51,18 +51,22 @@ function pickVoice(lang) {
   return voices.find((v) => v.lang && v.lang.toLowerCase().startsWith(lang.toLowerCase())) || null;
 }
 
-function speak(text, prio, lang) {
+function speak(text, prio, lang, keep) {
   if (!text) return;
-  const item = { text, prio, lang: lang || state.lang, t: Date.now() };
+  const item = { text, prio, lang: lang || state.lang, t: Date.now(), keep: !!keep };
   if (prio === PRIO.alert) {
-    // Alerts interrupt everything, immediately.
+    // Alerts interrupt everything, immediately. A key route line that was cut off
+    // (start, re-route, arrival) is said again after the alert.
     state.queue = state.queue.filter((q) => q.prio !== PRIO.alert);
+    const cut = state.speaking;
+    if (cut && cut.keep && !cut.retried) { cut.retried = true; state.queue.push(cut); }
     speechSynthesis.cancel();
     if (state.wavPlayer) { state.wavPlayer.pause(); state.wavPlayer = null; }
     state.speaking = null;
     state.queue.unshift(item);
   } else {
-    if (prio === PRIO.guide) state.queue = state.queue.filter((q) => q.prio !== PRIO.guide); // latest guide wins
+    // latest guide wins, except key lines (route start, re-route, arrival, handover)
+    if (prio === PRIO.guide) state.queue = state.queue.filter((q) => q.prio !== PRIO.guide || q.keep);
     state.queue.push(item);
     state.queue.sort((a, b) => a.prio - b.prio || a.t - b.t);
   }
@@ -73,7 +77,7 @@ function pump() {
   if (state.speaking) return;
   const now = Date.now();
   // Drop stale navigation lines (they describe a place we have already passed).
-  state.queue = state.queue.filter((q) => q.prio !== PRIO.guide || now - q.t < 6000);
+  state.queue = state.queue.filter((q) => q.prio !== PRIO.guide || now - q.t < (q.keep ? 20000 : 6000));
   const item = state.queue.shift();
   if (!item) return;
   state.speaking = item;
@@ -185,7 +189,7 @@ function onMessage(m) {
       }
       break;
     case "guide":
-      if (!m.piper) speak(m.say, PRIO.guide, m.lang);
+      if (!m.piper) speak(m.say, PRIO.guide, m.lang, m.keep);
       show(m.say); log("GUIDE " + m.say);
       if (m.vibrate) vibrate(m.vibrate);
       break;
@@ -216,8 +220,8 @@ function guideLost() {
     show("Guide lost, please stop.", "alert");
   }
 }
-setInterval(() => {
-  if (state.started && Date.now() - state.lastMsg > LOST_AFTER_MS) guideLost();
+setInterval(() => {   // only once the socket has been opened: start-up (camera, mic) can take a while
+  if (state.started && state.ws && Date.now() - state.lastMsg > LOST_AFTER_MS) guideLost();
 }, 200);
 
 /* ---------------- camera ---------------- */
@@ -356,12 +360,27 @@ function onMotion(e) {
   if (!stepDet.above && d > 1.6 && now - stepDet.last > 280) { stepDet.above = true; stepDet.last = now; state.steps++; }
   else if (stepDet.above && d < 0.4) stepDet.above = false;
 }
+// Compass heading of the BACK CAMERA (the way a chest-mounted phone faces), from the
+// W3C device orientation angles. Plain (360 - alpha) is the heading of the phone's top
+// edge, which is meaningless when the phone stands upright on the chest.
+function cameraHeading(alpha, beta, gamma) {
+  const r = Math.PI / 180, a = alpha * r, b = beta * r, g = gamma * r;
+  const x = -Math.cos(a) * Math.sin(g) - Math.sin(a) * Math.sin(b) * Math.cos(g);
+  const y = -Math.sin(a) * Math.sin(g) + Math.cos(a) * Math.sin(b) * Math.cos(g);
+  if (Math.hypot(x, y) < 0.3) return (360 - alpha) % 360;        // phone lying flat
+  return (Math.atan2(x, y) / r + 360) % 360;
+}
 function onOrientation(e) {
   let h = null;
   if (typeof e.webkitCompassHeading === "number") h = e.webkitCompassHeading;        // iOS
-  else if (e.absolute && typeof e.alpha === "number") h = (360 - e.alpha) % 360;      // Android absolute
-  else if (typeof e.alpha === "number" && state.heading == null) h = (360 - e.alpha) % 360;
-  if (h != null) state.heading = Math.round(h);
+  else if (typeof e.alpha === "number" && (e.absolute || e.type === "deviceorientationabsolute" || state.heading == null))
+    h = cameraHeading(e.alpha, e.beta || 0, e.gamma || 0);
+  if (h == null) return;
+  if (state.heading == null) state.heading = Math.round(h);
+  else {                                     // light smoothing on the circle
+    const d = ((h - state.heading + 540) % 360) - 180;
+    state.heading = Math.round((state.heading + 0.3 * d + 360) % 360);
+  }
 }
 async function startSensors() {
   try {
@@ -387,6 +406,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 /* ---------------- start-up ---------------- */
 async function start() {
   state.started = true;
+  state.lastMsg = Date.now();
   $("start").style.display = "none"; $("main").style.display = "flex";
   state.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
   await state.audioCtx.resume().catch(() => {});

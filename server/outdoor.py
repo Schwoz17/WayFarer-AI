@@ -1071,7 +1071,30 @@ def sample_map_dir() -> Path:
     return Path(__file__).resolve().parent.parent / "maps" / "sample"
 
 
+def check_area(folder: str, query: str) -> None:
+    """python -m server.outdoor maps/<area> "<place>": is the place on this map?"""
+    m = OutdoorMap.load(folder)
+    print(f"Map: {m.name}: {len(m.nodes)} path points, {len(m.edges)} segments, {len(m.places)} places")
+    res = search_places(query, m.places)
+    if not res:
+        print(f"  {query!r}: not found. Check the name on openstreetmap.org, or try another spelling.")
+        return
+    how, _ = choose_or_ask(res)
+    print(f"  {query!r}: {'clear match' if how == 'one' else 'several matches, the user will be asked to choose'}")
+    lat0, lon0 = m.proj.lat0, m.proj.lon0
+    for s, p in res[:3]:
+        ents = p.get("entrances") or []
+        r = m.route((lat0, lon0), target_point(p))
+        print(f"   {s:.2f}  {display_name(p)} [{p['kind']}]  names: {', '.join(place_names(p))}")
+        print(f"         entrance mapped: {'yes' if ents else 'no (route ends near the middle of the building)'}; "
+              f"route from map centre: {f'{r.length:.0f} m, {len(r.maneuvers)} instructions' if r else 'none'}")
+
+
 if __name__ == "__main__":
+    import sys
+    if len(sys.argv) >= 3:
+        check_area(sys.argv[1], " ".join(sys.argv[2:]))
+        raise SystemExit
     d = sample_map_dir()
     if not (d / "graph.json").exists():
         raise SystemExit("No sample map. Run: python scripts/make_sample_map.py")

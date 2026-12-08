@@ -1,13 +1,14 @@
 # Wayfarer AI
 
-**Walk any building, in any language, with no internet.**
+**Walk any building, and the streets between them, in any language, with no internet.**
 
 Wayfarer AI is an offline, multilingual sighted guide for blind and low-vision
 people. A chest-mounted Android phone streams its camera, microphone and sensors
 to a laptop over the laptop's own Wi-Fi hotspot. Every model runs on the laptop.
 Wayfarer reads signs, room numbers and arrows, translates them into the user's
 language, warns about hazards in the walking path in under a second, leads the
-user to a named room, and takes them back the way they came. It adds to the
+user along offline OpenStreetMap paths to a building, finds its entrance and then
+the named room, and takes them back the way they came. It adds to the
 white cane; it never replaces it.
 
 Design: [`SPEC.md`](SPEC.md) · Rules for this repo: [`CLAUDE.md`](CLAUDE.md)
@@ -127,6 +128,14 @@ ollama pull gemma3:4b
 
 Check that it works: `ollama run gemma3:4b "say hi"` (type `/bye` to leave).
 
+### 7b. Download the map of your outdoor area (once, with internet)
+
+Only needed for the outdoor leg. See [Outdoor leg](#outdoor-leg-offline-maps) for details.
+
+```bash
+python scripts\download_area.py "University of Lagos, Akoka" --radius 800
+```
+
 ### 8. Start the server
 
 ```bash
@@ -189,6 +198,10 @@ short pause, or tap again. Examples:
 | "Where am I?" · "Repeat" · "Stop" · "Carry on" · "Help" | |
 | "Speak French" | Switch language (also switches by itself when you speak another language) |
 | "Save this route" | Keeps the landmark log in `routes\` (otherwise it is deleted at the end of the trip) |
+| "Take me to the Main Library" / "Emmène-moi à la bibliothèque" | Outdoors: walking route on the offline map, turn by turn |
+| "Take me to room 204 in the Faculty of Engineering" | Outdoors to the building, then its entrance, then the room |
+| "One" / "the second one" | Picks from the top 3 when a place name matches several places |
+| "List maps" | Names the offline maps on the laptop |
 
 A sighted helper can open **Sighted helper / testing tools** at the bottom of
 the page to type commands, use quick buttons, pick the language, or mute tones.
@@ -214,6 +227,12 @@ in Command Prompt). All of them are in [`server/config.py`](server/config.py).
 | `DEPTH_NEAR_RATIO` | `0.90` | Lower = warns earlier about obstacles (more false alerts) |
 | `ALERT_COOLDOWN_S` | `3` | Seconds between alerts about the same object |
 | `PORT` | `8443` | HTTPS port |
+| `MAPS_DIR` | `maps` | Where offline map areas are stored |
+| `MAP_SAMPLE` | `0` | `1` = also use the bundled fictional sample map (always on in demo mode) |
+| `OFF_ROUTE_M` | `25` | Further than this from the route (2 fixes in a row) = re-route |
+| `OUT_ARRIVE_M` | `15` | Outdoor arrival distance |
+| `DEMO_GPS` | same as `DEMO_MODE` | Fake GPS walk on the sample map |
+| `DEMO_WALK_SPEED` | `4` | Fake walker speed in m/s (a real walk is about 1.2; the demo is sped up) |
 
 ---
 
@@ -233,24 +252,98 @@ hazards repeat every 30 s: a person approaching from the left, a chair ahead, a
 bag at head height, and a car approaching on the right. Close the window and
 run `Remove-Item Env:DEMO_MODE` (or open a new PowerShell) to go back to real models.
 
+**Outdoor demo.** Demo mode also fakes a GPS walk on a small bundled map of a
+**fictional** campus (`maps/sample/`, no download needed). Tap **Outdoor demo**
+(or say "Take me to room 204 in the Main Library"). The walker starts at the
+Campus Gate Bus Stop and walks at 4 m/s, about three times walking speed. It
+misses the first turn on purpose, so you hear the re-route. At the library you
+hear "You're at the building. Looking for the entrance." The scripted camera
+finds the "Entrée" sign, and the indoor walk to Room 204 follows. Try also
+"Where am I?", "Take me to engineering" (two matches, so it asks you to choose),
+and "List maps". Try it without models in the terminal: `python -m server.outdoor`.
+
+---
+
+## Outdoor leg (offline maps)
+
+Outdoors, Wayfarer routes on **OpenStreetMap data stored on the laptop**. Download
+an area once, at home with internet. On the day, nothing touches the internet.
+It works for any place in the world that OpenStreetMap covers.
+
+```bash
+python scripts\download_area.py "University of Lagos, Akoka"
+python scripts\download_area.py "Gare de Lyon, Paris" --radius 800
+python scripts\download_area.py 6.510,3.385,6.525,3.400 --name unilag-akoka
+python scripts\download_area.py --list
+```
+
+- A **place name** is looked up with Nominatim. Its outline is used, or with
+  `--radius 800` a square of 800 m around it. A **bbox** is `south,west,north,east`
+  in degrees (read it off openstreetmap.org → Export). Areas over 30 km² need
+  `--force`. A campus is usually 1–5 km².
+- It saves `maps\<area>\graph.json` (walkable paths, with steps and crossings
+  marked), `places.json` (named buildings, entrances, gates, bus stops, shops,
+  amenities, with **every name variant**: `name`, `name:en`, `name:fr`,
+  `name:ar`, `alt_name`, `ref`…) and `meta.json`. Keep as many areas as you like;
+  the server uses the one the GPS fix falls in.
+- It uses only the Python standard library (no osmnx needed; if osmnx is
+  installed, it is used for the name lookup). Map data: © OpenStreetMap
+  contributors, ODbL.
+
+**Which area to download for the demo:** the place you will film. The outdoor
+part needs a route of about 200–500 m from an outdoor start (a gate or a bus stop)
+to the building with the room. Download that building's name with
+`--radius 600`, for example `"Faculty of Engineering, University of Lagos" --radius 600`.
+Then check that the building and its entrance made it into the download:
+
+```bash
+python -m server.outdoor maps\university-of-lagos-akoka "Faculty of Engineering"
+```
+
+This prints how well the name matched, whether a mapped entrance was found, and
+the walking route from the middle of the map. If the building has no name in
+OpenStreetMap, add it there (it's a public wiki) before downloading. Download
+again the day before; edits show up within minutes.
+
+**How it guides.** The route is the shortest walking path (A*) on the local
+graph. Instructions come in clock-face terms from the compass ("Turn to your 2
+o'clock and walk along Senate Lane"), then "In 30 metres, turn left onto
+Library Walk" and "Turn left now". There are warnings before crossings ("Stop at
+the kerb and listen for traffic. I can't judge traffic for you"; it never says a
+road is safe) and before steps. If you are more than 25 m off the route for two
+GPS fixes, it finds a new route from where you are. A destination counts as
+reached within 15 m. The position is a weighted average of the last 5 GPS fixes.
+"Where am I?" gives the nearest street and named place. It is never silent for
+more than 5 s. Hazard alerts from the camera keep priority and cut off route
+instructions.
+
+**Handover.** When the destination is a building, the route ends at its mapped
+main entrance if there is one. On arrival you hear "You're at the building.
+Looking for the entrance." The camera navigator then looks for entrance signs.
+If you asked for a room ("take me to Room 204 in the Main Library"), room-finding
+indoors starts at the entrance.
+
 ## Tests
 
 ```bash
 python -m pytest tests -q
 ```
 
-215 tests. They need no models and no network. They cover all the pure logic:
+243 tests. They need no models and no network. They cover all the pure logic:
 the walking corridor, head-level band, depth check, tracker and approaching
 objects, alert cooldown, fatigue control and escalation, the "never say safe to
 cross" filter, intent parsing (spoken numbers, English and French), room-number,
 range, floor and arrow parsing, the phrasebook, the navigator rules and silence
-guard, the landmark log, route reversal and the return trip. On top of that come
-WebSocket end-to-end runs in demo mode (there and back) and the slow loop against
+guard, the landmark log, route reversal and the return trip, and the outdoor leg
+(map conversion, A* routes, turn wording, crossings and steps, off-route
+re-routing, arrival, GPS smoothing, multilingual fuzzy place search, the top-3
+choice). On top of that come WebSocket end-to-end runs in demo mode (there and
+back, and the outdoor walk from bus stop to building to entrance to room) and the slow loop against
 a fake Ollama server (vision model, text-only model, Ollama down).
 
 Each module also runs on its own with a demo: `python -m server.fast_loop`,
 `server.alerts`, `server.voice`, `server.slow_loop`, `server.navigator`,
-`server.landmarks`, `server.evallog`.
+`server.landmarks`, `server.evallog`, `server.outdoor`.
 
 ## Evaluation
 
@@ -281,7 +374,8 @@ while navigating, trips completed, and the pass rate per test.
 | `server/voice.py` | faster-whisper + Silero VAD, intent parser, optional Piper |
 | `server/i18n.py` | English and French phrases for the guide |
 | `server/evallog.py` | `tests/eval_log.csv` |
-| `scripts/` | `make_cert.py`, `download_models.py`, `eval_report.py` |
+| `server/outdoor.py` | Offline outdoor leg: A* walking routes, turn-by-turn, crossings/steps, off-route re-routing, GPS smoothing, multilingual fuzzy place search, demo GPS walker |
+| `scripts/` | `make_cert.py`, `download_models.py`, `download_area.py` (OpenStreetMap areas), `make_sample_map.py`, `eval_report.py` |
 
 Safety path: the fast loop runs on its own thread on the newest frame only and
 sends alerts directly; it never waits for OCR, the slow loop or the language
@@ -303,6 +397,7 @@ Filming the blindfolded trip in airplane mode, in one take.
 - [ ] Pick the building and the room. Walk it once sighted with the app on, and check `python scripts\eval_report.py`: alert latency under 1 s, no silences over 5 s.
 - [ ] Print a French sign (e.g. "Salles 200-220 ↑" and "Sortie →") and an Arabic or Japanese sign, A4, big letters, and tape them on the route (with permission).
 - [ ] If needed, set `$env:START_FLOOR="1"` for the starting floor.
+- [ ] Outdoor leg: `python scripts\download_area.py "<your building>" --radius 600` (with internet). Then, with the server running, walk the outdoor route once sighted and check that "Where am I?" names the right street and that the turns come at the right corners.
 - [ ] Charge the phone, the laptop and the headphones. Bring the laptop charger.
 
 **On the day**
@@ -315,12 +410,13 @@ Filming the blindfolded trip in airplane mode, in one take.
 - [ ] Laptop in a backpack carried by the spotter, or on a table within hotspot range (about 10–20 m indoors; test it).
 
 **The take**
-1. Blindfold on. "Take me to Room 204." Film the sign reading in French, the stairs, the room numbers and the arrival.
-2. Staged hazard: the spotter or a helper walks towards the user from the left → "Person approaching, left" cuts off the guide.
-3. A hanging bag or a coat on a hook at head height in the path → head-level alert.
-4. "What's in front of me?" and "Is anyone at the desk?"
-5. At the room: "Take me back." Film the landmarks being confirmed, back to the start.
-6. Pull the plug on the laptop's Wi-Fi (or stop the server) to show "Guide lost, please stop" within 2 s.
+1. Blindfold on, outside (stand in the open for 30 s first so the GPS settles). "Take me to Room 204 in <building>." Film a turn, the arrival, "Looking for the entrance", the entrance.
+2. Inside: the sign reading in French, the stairs, the room numbers and the arrival. (Short on time: start indoors with "Take me to Room 204".)
+3. Staged hazard: the spotter or a helper walks towards the user from the left → "Person approaching, left" cuts off the guide.
+4. A hanging bag or a coat on a hook at head height in the path → head-level alert.
+5. "What's in front of me?" and "Is anyone at the desk?"
+6. At the room: "Take me back." Film the landmarks being confirmed, back to the start.
+7. Pull the plug on the laptop's Wi-Fi (or stop the server) to show "Guide lost, please stop" within 2 s.
 
 **Also record (for the write-up)**: failure cases (a glass door, a dark corridor,
 a crowded hallway, an icon-only sign, a mirror, turning the wrong way on purpose)
@@ -378,11 +474,32 @@ Built in a cloud sandbox without the phone, a camera, a GPU or Ollama, so:
     usually stays up after you disconnect. Alternatives: a cheap travel router
     with no uplink, or the phone's own hotspot with the laptop joined to it.
     In that case use the laptop's IP on that network and re-run `make_cert.py`.
-12. **Not built (cut order in SPEC):** the outdoor leg with offline
-    OpenStreetMap routing (P1) and the online boost (P2). The Bluetooth click
-    button (P1) is done, for buttons that send keyboard keys; volume-key buttons
-    can't be read by a web page.
+12. **Not built (cut order in SPEC):** the online boost (P2). The outdoor leg
+    and the Bluetooth click button (P1) are done. The click button works with
+    buttons that send keyboard keys; volume-key buttons can't be read by a web page.
 13. **Self-signed certificate.** Each phone has to accept the warning once,
     and again whenever the certificate is regenerated.
-14. **Python version.** The target is 3.11, as in CLAUDE.md; development and
+14. **Outdoor leg: map download not run here.** Overpass and Nominatim are
+    blocked in this sandbox. So `download_area.py` was tested on hand-written
+    Overpass-format data, and on the fictional sample map, which goes through the
+    same converter, but never against the live servers. Run it at home and
+    check the numbers it prints. If Overpass is busy, it retries and then
+    tries a mirror; try again later or use a smaller `--radius`.
+15. **Outdoor leg: GPS and compass are the weak points.** Phone GPS is often
+    5–20 m off, worse next to tall buildings and under trees. So turns can be
+    announced a few metres early or late, and arrival is "within 15 m". The
+    camera then finds the door. The compass is disturbed by steel and cars.
+    The heading is computed for the back camera of an upright, chest-mounted
+    phone; check it on the device (Chrome Android). Turn instructions say
+    left/right relative to the route, so they don't depend on the compass; the
+    first direction and the "route is behind you" check do.
+16. **Outdoor leg: map quality.** Routes follow OpenStreetMap only. Missing
+    footpaths, unnamed buildings or a missing entrance node give longer routes,
+    "this path" instead of a street name, or a stop near the building's
+    centre. Crossings are warned about only where they are mapped, and the
+    guide cannot see traffic lights or judge traffic. The sample campus is
+    fictional, and its demo walker is sped up and drawn from the route itself.
+    The language of street names is whatever OpenStreetMap has; outdoor phrases
+    are English and French.
+17. **Python version.** The target is 3.11, as in CLAUDE.md; development and
     tests ran on 3.13. A syntax check (vermin) confirms nothing newer than 3.11 is used.

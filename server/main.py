@@ -100,6 +100,7 @@ def load_piper() -> None:
 
 
 MAPS = MapStore(config.MAPS_DIR, include_sample=config.MAP_SAMPLE)
+KEEP_EVENTS = {"out_start", "out_reroute", "out_arrived", "out_no_route", "out_reroute_fail"}
 
 
 class Session:
@@ -523,8 +524,10 @@ class Session:
     async def speak_outdoor(self, outs: list[dict]) -> None:
         """Route lines go out as 'guide': hazard alerts still interrupt them on the phone."""
         for o in outs:
-            await self.say("guide", o["text"], log={"step": o["event"]},
-                           **({"vibrate": [200, 100, 200]} if o["event"] == "out_arrived" else {}))
+            extra = {"vibrate": [200, 100, 200]} if o["event"] == "out_arrived" else {}
+            if o["event"] in KEEP_EVENTS:      # the phone says these after an alert instead of dropping them
+                extra["keep"] = True
+            await self.say("guide", o["text"], log={"step": o["event"]}, **extra)
             if o["event"] == "out_arrived":
                 await self.outdoor_arrived(o)
 
@@ -538,7 +541,7 @@ class Session:
             self.out_room = None
             return
         self.mode = "indoor"
-        await self.say("guide", t("handover_building", self.lang))
+        await self.say("guide", t("handover_building", self.lang), keep=True)
         self.nav.start({"intent": "go_to", "place": "entrance"}, time.monotonic())   # its own line is replaced
         if self.slow.fake_ocr is not None:
             self.slow.fake_ocr.play(self.slow.fake_ocr.ENTRANCE)
@@ -548,7 +551,7 @@ class Session:
         """At the entrance of the destination building: on to the room that was asked for."""
         if self.nav.goal.place == "entrance" and self.out_room:
             room, floor, self.out_room = self.out_room, self.out_room_floor, None
-            await self.say("guide", t("handover_room", self.lang))
+            await self.say("guide", t("handover_room", self.lang), keep=True)
             intent = {"intent": "go_to", "room": room, **({"floor": floor} if floor is not None else {})}
             await self.speak_nav(self.nav.start(intent, time.monotonic()))
             self.request_slow("nav")
