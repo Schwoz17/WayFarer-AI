@@ -16,7 +16,7 @@
 const FPS = 8;                    // camera frames per second
 const FRAME_W = 640;
 const JPEG_Q = 0.6;
-const LOST_AFTER_MS = 2000;       // "Guide lost, please stop" within 2 s of losing the server
+const LOST_AFTER_MS = 1500;       // no heartbeat (sent every 0.5 s) for this long = "Guide lost, please stop"
 const MAX_BUFFERED = 256 * 1024;  // drop frames rather than queue them (keeps latency low)
 const PRIO = { alert: 0, guide: 1, answer: 2 };
 
@@ -156,7 +156,7 @@ function connect() {
     onMessage(m);
   };
   ws.onclose = () => {
-    if (state.connected) log("disconnected");
+    if (state.connected) { log("disconnected"); guideLost(); }   // a dropped socket is certain: say it now
     state.connected = false;
     $("dot").classList.remove("on"); $("conn").textContent = "reconnecting…";
     setTimeout(connect, 1000);
@@ -206,19 +206,19 @@ function onMessage(m) {
 }
 
 /* Watchdog: the server sends a heartbeat every 0.5 s. */
-setInterval(() => {
+function guideLost() {
   if (!state.started) return;
-  const silent = Date.now() - state.lastMsg;
-  if (silent > LOST_AFTER_MS) {
-    $("talk").classList.add("lost");
-    if (Date.now() - state.lostSpoken > 8000) {
-      state.lostSpoken = Date.now();
-      vibrate([600, 200, 600]);
-      speak("Guide lost, please stop.", PRIO.alert, "en");
-      show("Guide lost, please stop.", "alert");
-    }
+  $("talk").classList.add("lost");
+  if (Date.now() - state.lostSpoken > 8000) {   // repeat every 8 s while lost
+    state.lostSpoken = Date.now();
+    vibrate([600, 200, 600]);
+    speak("Guide lost, please stop.", PRIO.alert, "en");
+    show("Guide lost, please stop.", "alert");
   }
-}, 250);
+}
+setInterval(() => {
+  if (state.started && Date.now() - state.lastMsg > LOST_AFTER_MS) guideLost();
+}, 200);
 
 /* ---------------- camera ---------------- */
 async function startCamera() {
