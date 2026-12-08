@@ -239,7 +239,7 @@ run `Remove-Item Env:DEMO_MODE` (or open a new PowerShell) to go back to real mo
 python -m pytest tests -q
 ```
 
-214 tests. They need no models and no network. They cover all the pure logic:
+215 tests. They need no models and no network. They cover all the pure logic:
 the walking corridor, head-level band, depth check, tracker and approaching
 objects, alert cooldown, fatigue control and escalation, the "never say safe to
 cross" filter, intent parsing (spoken numbers, English and French), room-number,
