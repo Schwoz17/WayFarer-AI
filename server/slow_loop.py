@@ -608,11 +608,28 @@ class FakeOCR:
         [{"text": "Sortie →", "box": (300, 50, 440, 80), "conf": 0.9}],
     ]
 
+    # Played once after the outdoor leg hands over at a building: finding its entrance.
+    ENTRANCE = [
+        [],
+        [{"text": "Entrée →", "box": (300, 60, 420, 90), "conf": 0.9}],
+        [{"text": "Entrée", "box": (260, 120, 420, 175), "conf": 0.95}],
+    ]
+
     def __init__(self):
         self.i = 0
         self.reverse = False      # the return trip walks the script backwards
+        self.queue: list[list[dict]] = []
+        self.paused = False       # outdoors in the demo: no indoor signs
+
+    def play(self, frames: list[list[dict]]) -> None:
+        """Show these OCR results next, before going on with the script."""
+        self.queue.extend(frames)
 
     def __call__(self, img=None) -> list[dict]:
+        if self.queue:
+            return self.queue.pop(0)
+        if self.paused:
+            return []
         items = self.SCRIPT[self.i % len(self.SCRIPT)]
         self.i += -1 if self.reverse else 1
         return items

@@ -153,10 +153,47 @@ def parse_floor(text: str) -> int | None:
     return None
 
 
+_QUERY_RE = re.compile(
+    r"(?:take me|bring me|guide me|lead me|get me|walk me|navigate|directions|how do i get|i want to go|i need to go"
+    r"|go|emm[eè]ne[- ]moi|am[eè]ne[- ]moi|conduis[- ]moi|guide[- ]moi|je veux aller|aller|ll[eé]vame|quiero ir"
+    r"|where is|where's|where are|o[uù] est|o[uù] sont|d[oó]nde est[aá]|find)"
+    r"\s+(?:(?:to|towards|à|a|au|aux|vers|hasta|al)\s+)?(?:(?:the|la|le|les|el)\s+|l')?(.+?)[\s?.!]*$")
+_ROOM_IN_RE = re.compile(r"\d\w*\s+(?:in|at|inside|of|dans|à|au|en)\s+(?:(?:the|la|le|el)\s+|l')?(.+?)[\s?.!]*$")
+_NOT_A_PLACE = re.compile(r"^(?:floor|level|étage|this|here|there|ici|the building|le bâtiment|it|me)\b")
+_CHOICES = {"one": 1, "first": 1, "1": 1, "un": 1, "une": 1, "premier": 1, "première": 1, "uno": 1, "primero": 1,
+            "two": 2, "second": 2, "2": 2, "deux": 2, "deuxième": 2, "dos": 2, "segundo": 2,
+            "three": 3, "third": 3, "3": 3, "trois": 3, "troisième": 3, "tres": 3, "tercero": 3}
+
+
+def place_query(text: str) -> str | None:
+    """The destination words after 'take me to', 'go to', 'emmène-moi à' ...: a place name to
+    look up on the offline map, e.g. 'take me to the Main Library' -> 'main library'."""
+    t = _norm(text)
+    m = _QUERY_RE.search(t)
+    if not m:
+        return None
+    q = m.group(1).strip(" ,.;:!?")
+    q = re.sub(r"^(?:please|s'il te plaît|s'il vous plaît)\s+|\s+(?:please|s'il te plaît|s'il vous plaît)$", "", q)
+    if not q or _NOT_A_PLACE.match(q) or len(q) > 80:
+        return None
+    return q
+
+
+def parse_choice(text: str) -> int | None:
+    """'one' / 'the first one' / 'number 2' / 'deuxième' -> 1..3, else None."""
+    words = re.findall(r"[\w'-]+", _norm(text))
+    if not words or len(words) > 5:
+        return None
+    for w in words:
+        if w in _CHOICES:
+            return _CHOICES[w]
+    return None
+
+
 def parse_intent(text: str) -> dict:
     """Map an utterance to {"intent": ..., ...}.
 
-    Intents: stop, resume, go_back, go_to (room/floor/place), read_signs, describe,
+    Intents: stop, resume, go_back, go_to (room/floor/place/query), read_signs, describe, list_maps,
     where, repeat, set_lang, save_route, help, ask (free question), unknown.
     """
     t = _norm(text)
@@ -198,13 +235,29 @@ def parse_intent(text: str) -> dict:
         r = {"intent": "go_to", "room": room}
         if floor is not None:
             r["floor"] = floor
+        m = _ROOM_IN_RE.search(t)       # "room 204 in the Faculty of Engineering"
+        if m and not _NOT_A_PLACE.match(m.group(1)) and parse_floor(m.group(1)) is None:
+            r["query"] = m.group(1).strip()
         return r
     if floor is not None and nav:
         return {"intent": "go_to", "floor": floor}
+    if _has(t, "list maps", "list the maps", "which maps", "what maps", "offline maps", "list of maps",
+            "quelles cartes", "liste des cartes", "cartes hors ligne"):
+        return {"intent": "list_maps"}
     if nav:
+        q = place_query(t)
+        asked = bool(re.search(r"\b(?:where|o[uù]|d[oó]nde)\b", t))
         for place, keys in PLACES.items():
             if _has(t, *keys):
-                return {"intent": "go_to", "place": place}
+                r = {"intent": "go_to", "place": place}
+                if q and len(q.split()) > 1:
+                    r["query"] = q
+                return r
+        if q:
+            r = {"intent": "go_to", "query": q}
+            if asked:
+                r["question"] = text.strip()     # "where is my bag?" may not be a place at all
+            return r
 
     if _has(t, "read the sign", "read signs", "read the signs", "what does the sign say", "what do the signs say",
             "any signs", "read it", "what does it say", "lis le panneau", "lis les panneaux",

@@ -40,8 +40,10 @@ from .fast_loop import FastLoop
 from .i18n import describe_detections, lang_of, side_words, t
 from .landmarks import LandmarkLog, ReturnTrip, TurnDetector, make_embedder, reverse_route, save_route
 from .navigator import Navigator
+from .outdoor import DemoWalker, MapStore, OutdoorGuide, choose_or_ask, haversine, search_places
+from .outdoor import say as out_say
 from .slow_loop import SlowLoop, extract_json, sign_sentence
-from .voice import FakeTranscriber, PiperTTS, Transcriber, parse_intent
+from .voice import FakeTranscriber, PiperTTS, Transcriber, parse_choice, parse_intent
 
 config.apply_offline_env()
 
@@ -97,6 +99,9 @@ def load_piper() -> None:
         PIPER["tts"] = PiperTTS(config.PIPER_VOICE)
 
 
+MAPS = MapStore(config.MAPS_DIR, include_sample=config.MAP_SAMPLE)
+
+
 class Session:
     """State for one connected phone."""
 
@@ -128,12 +133,27 @@ class Session:
         self.log = LandmarkLog()
         self.turns = TurnDetector()
         self.ret: ReturnTrip | None = None
+        # outdoor leg
+        self.out: OutdoorGuide | None = None   # guide on the map we're standing in (also used for "where am I")
+        self.out_choices: list[dict] = []      # "I found 3 places ... say one, two or three"
+        self.out_room: str | None = None       # room to find once inside the destination building
+        self.out_room_floor: int | None = None
+        self.fix: tuple | None = None          # last raw GPS fix (lat, lon, acc, monotonic time)
+        self.walker: DemoWalker | None = None
+        self.mode: str | None = None           # "outdoor" or "indoor": what "where am I" answers
+        if config.DEMO_GPS:
+            demo_map = MAPS.for_position(None) if len(MAPS.areas()) == 1 else None
+            start = (demo_map.meta.get("demo_start") if demo_map else None)
+            if start:
+                self.walker = DemoWalker(start, speed=config.DEMO_WALK_SPEED)
 
     def set_lang(self, lang: str) -> None:
         self.lang = (lang or self.lang)[:5]
         self.nav.lang = self.lang
         if self.ret is not None:
             self.ret.lang = self.lang
+        if self.out is not None:
+            self.out.lang = self.lang
 
     async def send(self, msg: dict) -> None:
         if self.closed:
@@ -148,6 +168,7 @@ class Session:
         """kind: guide | answer. Logged to tests/eval_log.csv."""
         if not text:
             return
+        extra_log = extra.pop("log", None) or {}
         text = sanitize_speech(text)
         self.last_spoken = text
         piper = False
@@ -164,11 +185,16 @@ class Session:
         text_lang = extra.pop("text_lang", None) or lang_of(self.lang)
         await self.send({"type": kind, "say": text, "lang": text_lang, "piper": piper, **extra})
         self.nav.note_spoken(time.monotonic())
-        log_event(kind, text, session=self.id, **({"nav": self.nav.state()} if kind == "guide" else {}))
+        if self.out is not None:
+            self.out.note_spoken(time.monotonic())
+        log_event(kind, text, session=self.id, **extra_log,
+                  **({"nav": self.nav.state()} if kind == "guide" and not extra_log else {}))
 
     async def alert(self, ev: dict, frame_t: float) -> None:
         text = phrase(ev, self.lang)
         self.nav.note_spoken(time.monotonic())
+        if self.out is not None:
+            self.out.note_spoken(time.monotonic())
         await self.send({"type": "alert", "kind": ev["kind"], "side": ev["side"], "urgency": ev["urgency"],
                          "say": text, "lang": self.lang if self.lang in ALERT_LANGS else "en", "frame_t": frame_t})
         log_event("alert", text, session=self.id, kind=ev["kind"], side=ev["side"],
@@ -201,6 +227,11 @@ class Session:
                 self.add_landmark({"kind": "turn", "label": f"turn {turn}", "turn": turn})
             if self.ret is not None:
                 await self.speak_return(self.ret.update(None, None, msg.get("steps"), now, turn=turn))
+            gps = msg.get("gps")
+            if self.walker is None and isinstance(gps, (list, tuple)) and len(gps) == 2:
+                await self.on_gps(float(gps[0]), float(gps[1]), msg.get("gps_acc_m"), msg.get("heading_deg"), now)
+            elif self.out is not None and msg.get("heading_deg") is not None and self.walker is None:
+                self.out.set_heading(msg.get("heading_deg"))
         elif kind == "user_said":
             await self.on_user_text(msg.get("text", ""), msg.get("lang") or self.lang)
         elif kind == "played":
@@ -213,6 +244,15 @@ class Session:
             await self.say("answer", t("heard_nothing", self.lang))
             return
         intent = parse_intent(text)
+        if self.out_choices and intent["intent"] not in ("go_to", "go_back", "stop", "set_lang", "help"):
+            n = parse_choice(text)
+            if n and n <= len(self.out_choices):
+                place, self.out_choices = self.out_choices[n - 1], []
+                await self.start_outdoor(place)
+            else:
+                await self.say("answer", out_say("choose_again", self.lang))
+            return
+        self.out_choices = []
         await self.handle_intent(intent, text)
 
     async def handle_intent(self, intent: dict, text: str) -> None:
@@ -235,6 +275,9 @@ class Session:
                 self.request_slow("ask", intent["question"])
             else:
                 await self.say("answer", t("no_vision", L) + " " + self.quick_description())
+        elif name == "list_maps":
+            names = MAPS.names()
+            await self.say("answer", out_say("maps", L, names=", ".join(names)) if names else out_say("maps_none", L))
         elif name in ("go_to", "go_back", "stop", "resume", "where", "save_route", "set_floor", "skip"):
             await self.on_nav_intent(intent, text)
         else:
@@ -294,6 +337,7 @@ class Session:
         await self.speak_nav(outs)
         if self.nav.arrived and outs:
             log_event("trip", "arrived", session=self.id, goal=self.nav.goal.chain())
+            await self.after_nav_arrival()
         if outs:
             return
         for s in obs["signs"]:
@@ -359,7 +403,16 @@ class Session:
 
     async def on_nav_intent(self, intent: dict, text: str) -> None:
         name, now, L = intent["intent"], time.monotonic(), self.lang
+        if name == "go_to" and intent.get("query"):
+            if await self.outdoor_go_to(intent, text):
+                return
+            if not (intent.get("room") or intent.get("place") or intent.get("floor") is not None):
+                if intent.get("question"):              # "where is my bag?" is not a place on the map
+                    await self.handle_intent({"intent": "ask", "question": intent["question"]}, text)
+                return
         if name == "go_to":
+            self.stop_outdoor()
+            self.mode = "indoor"
             self.ret = None
             if not self.log.entries:   # a fresh trip starts here
                 frame = self.frame
@@ -371,6 +424,7 @@ class Session:
         elif name == "stop":
             self.nav.stop()
             self.ret = None
+            self.stop_outdoor()
             await self.say("answer", t("stopped", L))
         elif name == "go_back":
             await self.go_back()
@@ -387,12 +441,118 @@ class Session:
             outs = self.nav.resume(now)
             await (self.speak_nav(outs) if outs else self.say("answer", t("not_navigating", L)))
         elif name == "where":
-            await self.say("answer", self.nav.where())
+            outdoors = self.mode == "outdoor" or (self.mode is None and not self.nav.active)
+            if outdoors and self.outdoor_fix_fresh():
+                await self.say("answer", self.out.where())
+            else:
+                await self.say("answer", self.nav.where())
         elif name == "set_floor":
             self.nav.set_floor(intent["floor"])
             await self.say("answer", ("D'accord, étage {f}." if L == "fr" else "Okay, floor {f}.").format(f=intent["floor"]))
         else:
             await self.say("answer", t("not_understood", L))
+
+    # ---- outdoor leg -------------------------------------------------------
+    async def on_gps(self, lat: float, lon: float, acc, heading, now: float) -> None:
+        """A GPS fix (from the phone, or the demo walker). Keeps a guide on the map we're in."""
+        self.fix = (lat, lon, acc, now)
+        omap = MAPS.for_position((lat, lon))
+        if omap is None:
+            return
+        if self.out is None or self.out.map is not omap:
+            if self.out is not None and self.out.active:
+                return                      # don't swap maps mid-route
+            self.out = OutdoorGuide(omap, self.lang, off_route_m=config.OFF_ROUTE_M, arrive_m=config.OUT_ARRIVE_M,
+                                    silence_s=config.SILENCE_MAX_S)
+        await self.speak_outdoor(self.out.update(lat, lon, acc, now, heading))
+
+    def outdoor_fix_fresh(self) -> bool:
+        return self.out is not None and self.fix is not None and time.monotonic() - self.fix[3] < 15
+
+    async def outdoor_go_to(self, intent: dict, text: str) -> bool:
+        """'take me to <place>': search the offline map. True if handled here."""
+        L = self.lang
+        pos = self.out.pos if self.out is not None else None
+        omap = self.out.map if self.out is not None else MAPS.for_position(None)
+        if omap is None:
+            if intent.get("room") or intent.get("place") or intent.get("question"):
+                return False             # indoors / a question: let the camera navigator handle it
+            await self.say("answer", out_say("no_maps" if not MAPS.areas() else "no_fix", L))
+            return True
+        if self.out is None:
+            self.out = OutdoorGuide(omap, L, off_route_m=config.OFF_ROUTE_M, arrive_m=config.OUT_ARRIVE_M,
+                                    silence_s=config.SILENCE_MAX_S)
+        results = search_places(intent["query"], omap.places, pos)
+        how, places = choose_or_ask(results)
+        log_event("outdoor", f"search {intent['query']!r}: {how}", session=self.id,
+                  results=[p["names"].get("name", "") for _s, p in results[:3]])
+        if how == "none":
+            if intent.get("room") or intent.get("place") or intent.get("question"):
+                return False
+            await self.say("answer", out_say("not_found", L, query=intent["query"]))
+            return True
+        self.out_room = intent.get("room")
+        self.out_room_floor = intent.get("floor")
+        if how == "ask":
+            self.out_choices = places
+            await self.say("answer", self.out.describe_choices(places))
+            return True
+        await self.start_outdoor(places[0])
+        return True
+
+    async def start_outdoor(self, place: dict) -> None:
+        self.nav.stop()
+        self.ret = None
+        if not self.log.entries:
+            self.log.start(self.sensors.get("steps"), self.sensors.get("heading_deg"))
+        self.mode = "outdoor"
+        if self.slow.fake_ocr is not None:
+            self.slow.fake_ocr.paused = True
+        log_event("trip", "outdoor route started", session=self.id, place=place["names"].get("name", ""),
+                  room=self.out_room)
+        await self.speak_outdoor(self.out.start(place, time.monotonic()))
+
+    def stop_outdoor(self) -> None:
+        if self.slow.fake_ocr is not None:
+            self.slow.fake_ocr.paused = False
+        if self.out is not None:
+            self.out.stop()
+        self.out_choices = []
+        self.out_room = None
+
+    async def speak_outdoor(self, outs: list[dict]) -> None:
+        """Route lines go out as 'guide': hazard alerts still interrupt them on the phone."""
+        for o in outs:
+            await self.say("guide", o["text"], log={"step": o["event"]},
+                           **({"vibrate": [200, 100, 200]} if o["event"] == "out_arrived" else {}))
+            if o["event"] == "out_arrived":
+                await self.outdoor_arrived(o)
+
+    async def outdoor_arrived(self, o: dict) -> None:
+        """Handover: at a building, the camera navigator looks for the entrance, then the room."""
+        place = o.get("place") or {}
+        log_event("trip", "outdoor arrived", session=self.id, place=place.get("names", {}).get("name", ""))
+        if self.slow.fake_ocr is not None:
+            self.slow.fake_ocr.paused = False
+        if not o.get("building"):
+            self.out_room = None
+            return
+        self.mode = "indoor"
+        await self.say("guide", t("handover_building", self.lang))
+        self.nav.start({"intent": "go_to", "place": "entrance"}, time.monotonic())   # its own line is replaced
+        if self.slow.fake_ocr is not None:
+            self.slow.fake_ocr.play(self.slow.fake_ocr.ENTRANCE)
+        self.request_slow("nav")
+
+    async def after_nav_arrival(self) -> None:
+        """At the entrance of the destination building: on to the room that was asked for."""
+        if self.nav.goal.place == "entrance" and self.out_room:
+            room, floor, self.out_room = self.out_room, self.out_room_floor, None
+            await self.say("guide", t("handover_room", self.lang))
+            intent = {"intent": "go_to", "room": room, **({"floor": floor} if floor is not None else {})}
+            await self.speak_nav(self.nav.start(intent, time.monotonic()))
+            self.request_slow("nav")
+            log_event("trip", "indoor navigation started", session=self.id, goal=self.nav.goal.chain())
 
     async def on_audio(self, wav: bytes) -> None:
         loop = asyncio.get_running_loop()
@@ -474,6 +634,11 @@ class Session:
                 status = models_status()
                 await self.send({"type": "status", "demo": config.DEMO_MODE, "models": status})
             await self.speak_nav(self.nav.tick(time.monotonic()))
+            if self.walker is not None:        # demo: fake GPS walk on the sample map
+                lat, lon, acc, heading = self.walker.step(0.5, self.out)
+                await self.on_gps(lat, lon, acc, heading, time.monotonic())
+            if self.out is not None and self.out.active:
+                await self.speak_outdoor(self.out.tick(time.monotonic()))
             if self.ret is not None:
                 await self.speak_return(self.ret.tick(time.monotonic()))
             if self.nav.wants_llm() and self.slow.ollama is not None and self.slow.ollama.available:

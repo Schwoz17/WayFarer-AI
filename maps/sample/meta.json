@@ -1,0 +1,21 @@
+{
+ "name": "Wayfarer Sample Campus (fictional)",
+ "slug": "sample",
+ "bbox": [
+  6.5126559,
+  3.3861834,
+  6.5198424,
+  3.3938687
+ ],
+ "created": "2026-12-08 11:00",
+ "source": "sample",
+ "nodes": 52,
+ "edges": 53,
+ "places": 8,
+ "attribution": "Fictional sample data made for Wayfarer AI (not a real place)",
+ "demo_start": [
+  6.5157281,
+  3.3874944
+ ],
+ "fictional": true
+}

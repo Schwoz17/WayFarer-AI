@@ -25,6 +25,8 @@ PHRASES: dict[str, dict[str, str]] = {
         "not_navigating": "We're not going anywhere yet. Say, for example: take me to room 204.",
         "where_none": "I don't know where we are yet.",
         "route_saved": "Route saved.",
+        "handover_building": "You're at the building. Looking for the entrance.",
+        "handover_room": "We're at the entrance.",
         # navigator
         "nav_start_room": "Okay, going to room {room}. I'll read signs and room numbers as we walk. Walk slowly.",
         "nav_start_floor": "Okay, going to floor {floor}. I'll look for stairs or a lift.",
@@ -78,6 +80,8 @@ PHRASES: dict[str, dict[str, str]] = {
         "not_navigating": "Nous n'allons nulle part. Dites par exemple : emmène-moi à la salle 204.",
         "where_none": "Je ne sais pas encore où nous sommes.",
         "route_saved": "Itinéraire enregistré.",
+        "handover_building": "Vous êtes au bâtiment. Je cherche l'entrée.",
+        "handover_room": "Nous sommes à l'entrée.",
         "nav_start_room": "D'accord, direction salle {room}. Je lis les panneaux et les numéros. Marchez lentement.",
         "nav_start_floor": "D'accord, direction étage {floor}. Je cherche l'escalier ou l'ascenseur.",
         "nav_start_place": "D'accord, je cherche : {place}. Je lis les panneaux en marchant.",

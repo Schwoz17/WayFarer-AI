@@ -122,3 +122,52 @@ def test_ws_unsupported_language_tags_english_templates():
         ws.send_text(json.dumps({"type": "user_said", "text": "aide"}))
         ans = _recv_until(ws, lambda m: m["type"] == "answer")
         assert ans["lang"] == "fr" and ans["say"].startswith("Dites")
+
+
+def test_ws_outdoor_demo_walk_hands_over_to_room(monkeypatch):
+    """Demo GPS walk on the sample map: route, a missed turn and re-route, arrival at the
+    building, entrance found by the camera navigator, then indoor room finding."""
+    from server import config
+    monkeypatch.setattr(config, "SLOW_PERIOD_S", 0.05)
+    monkeypatch.setattr(config, "DEMO_WALK_SPEED", 40.0)
+    with TestClient(main.app) as c, c.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"type": "hello", "lang": "en"}))
+        _recv_until(ws, lambda m: m["type"] == "hb")
+        ws.send_text(json.dumps({"type": "user_said", "text": "where am I"}))
+        ans = _recv_until(ws, lambda m: m["type"] == "answer")
+        assert "Main Road" in ans["say"] and "Campus Gate Bus Stop" in ans["say"]
+        ws.send_text(json.dumps({"type": "user_said", "text": "Take me to room 204 in the Main Library"}))
+        ws.send_bytes(_frame())
+        guides = []
+        for _ in range(3000):
+            m = json.loads(ws.receive_text())
+            if m["type"] == "guide":
+                guides.append(m["say"])
+                if m["say"].startswith("You're at room 204"):
+                    break
+            if m["type"] == "hb":
+                ws.send_bytes(_frame())
+        text = "\n".join(guides)
+        assert guides[0].startswith("Okay, going to Main Library"), guides[0]
+        assert "You're off the route. Finding a new way." in text
+        assert "You've arrived" in text
+        i = guides.index("You're at the building. Looking for the entrance.")
+        j = guides.index("We're at the entrance.")
+        assert i < j
+        assert guides[-1].startswith("You're at room 204")
+        assert not any("safe to cross" in g.lower() for g in guides)
+
+
+def test_ws_outdoor_ambiguous_place_asks_then_choice():
+    with TestClient(main.app) as c, c.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"type": "hello", "lang": "en"}))
+        _recv_until(ws, lambda m: m["type"] == "hb")
+        ws.send_text(json.dumps({"type": "user_said", "text": "take me to engineering"}))
+        ans = _recv_until(ws, lambda m: m["type"] == "answer")
+        assert ans["say"].startswith("I found 2 places") and "Say one, two or three" in ans["say"]
+        ws.send_text(json.dumps({"type": "user_said", "text": "the second one"}))
+        g = _recv_until(ws, lambda m: m["type"] == "guide")
+        assert g["say"].startswith("Okay, going to Engineering Annex")
+        ws.send_text(json.dumps({"type": "user_said", "text": "list maps"}))
+        ans = _recv_until(ws, lambda m: m["type"] == "answer")
+        assert "Wayfarer Sample Campus" in ans["say"]

@@ -103,6 +103,14 @@ ARRIVE_M = _env_float("ARRIVE_M", 2.0)             # door within this distance =
 # says "I'm on floor 1"). The demo walk starts on floor 1.
 START_FLOOR = os.environ.get("START_FLOOR", "1" if DEMO_MODE else "")
 
+# --- Outdoor leg (offline OpenStreetMap areas from scripts/download_area.py) --------
+MAPS_DIR = Path(os.environ.get("MAPS_DIR", str(ROOT / "maps")))
+MAP_SAMPLE = _env_bool("MAP_SAMPLE") or DEMO_MODE     # use the bundled fictional sample map
+OFF_ROUTE_M = _env_float("OFF_ROUTE_M", 25.0)        # further than this from the route = re-route
+OUT_ARRIVE_M = _env_float("OUT_ARRIVE_M", 15.0)      # within this of the destination = arrived
+DEMO_GPS = _env_bool("DEMO_GPS", DEMO_MODE)          # fake GPS walk on the sample map (demo only)
+DEMO_WALK_SPEED = _env_float("DEMO_WALK_SPEED", 4.0)  # m/s; real walking is ~1.2, the demo is sped up
+
 # --- Landmarks / return trip -------------------------------------------------
 EMBEDDER = os.environ.get("EMBEDDER", "auto")    # auto | clip | tiny
 CLIP_MODEL = os.environ.get("CLIP_MODEL", str(MODELS_DIR / "clip-vit-base-patch32"))

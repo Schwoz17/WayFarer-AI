@@ -9,3 +9,5 @@ certs/*
 .pytest_cache/
 *.egg-info/
 routes/
+maps/*
+!maps/sample/
