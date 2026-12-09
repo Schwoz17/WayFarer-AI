@@ -51,10 +51,6 @@ def summarise_events(rows: list[dict]) -> list[str]:
     if lat:
         out.append(f"alert latency (frame -> sound on phone): median {statistics.median(lat):.0f} ms, "
                    f"n={len(lat)}, max {max(lat):.0f} ms   [target < 1000 ms]")
-    srv = [r["extra"].get("server_ms") for r in rows if r["event"] == "alert"]
-    srv = [x for x in srv if isinstance(x, (int, float))]
-    if srv:
-        out.append(f"alert latency (frame -> alert sent, phone clock): median {statistics.median(srv):.0f} ms")
     alerts = [r for r in rows if r["event"] == "alert"]
     if alerts:
         out.append(f"alerts per minute: {len(alerts) / span_min:.2f}   [target < 1 on a clear corridor]")

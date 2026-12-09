@@ -171,3 +171,13 @@ def test_ws_outdoor_ambiguous_place_asks_then_choice():
         ws.send_text(json.dumps({"type": "user_said", "text": "list maps"}))
         ans = _recv_until(ws, lambda m: m["type"] == "answer")
         assert "Wayfarer Sample Campus" in ans["say"]
+
+
+def test_ws_sends_translated_guide_lost_phrase():
+    with TestClient(main.app) as c, c.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"type": "hello", "lang": "fr"}))
+        m = _recv_until(ws, lambda m: m["type"] == "phrases")
+        assert m["lang"] == "fr" and m["phrases"]["guide_lost"] == "Guide perdu, arrêtez-vous."
+        ws.send_text(json.dumps({"type": "set_lang", "lang": "en"}))
+        m = _recv_until(ws, lambda m: m["type"] == "phrases")
+        assert m["phrases"]["guide_lost"] == "Guide lost, please stop."

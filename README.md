@@ -329,7 +329,7 @@ indoors starts at the entrance.
 python -m pytest tests -q
 ```
 
-243 tests. They need no models and no network. They cover all the pure logic:
+246 tests. They need no models and no network. They cover all the pure logic:
 the walking corridor, head-level band, depth check, tracker and approaching
 objects, alert cooldown, fatigue control and escalation, the "never say safe to
 cross" filter, intent parsing (spoken numbers, English and French), room-number,

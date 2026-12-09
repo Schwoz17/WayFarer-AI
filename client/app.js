@@ -23,6 +23,9 @@ const PRIO = { alert: 0, guide: 1, answer: 2 };
 const $ = (id) => document.getElementById(id);
 const state = {
   ws: null, connected: false, lastMsg: 0, lostSpoken: 0,
+  // Said by the phone itself when the laptop is gone; the server sends the translation
+  // (from server/i18n.py) on connect and on every language change.
+  lost: JSON.parse(localStorage.getItem("wf_lost") || "null") || { text: "Guide lost, please stop.", lang: "en" },
   lang: localStorage.getItem("wf_lang") || (navigator.language || "en").slice(0, 2),
   video: null, stream: null, haveCamera: false, frames: 0, fpsShown: 0,
   audioCtx: null, micSource: null, recorder: null, recording: false, chunks: [], recStart: 0,
@@ -200,6 +203,12 @@ function onMessage(m) {
     case "lang":
       state.lang = m.lang; $("lang").value = m.lang; localStorage.setItem("wf_lang", m.lang);
       break;
+    case "phrases":
+      if (m.phrases && m.phrases.guide_lost) {
+        state.lost = { text: m.phrases.guide_lost, lang: m.lang || "en" };
+        localStorage.setItem("wf_lost", JSON.stringify(state.lost));
+      }
+      break;
     case "heard":
       log("heard: " + m.text); show("“" + m.text + "”");
       break;
@@ -216,8 +225,8 @@ function guideLost() {
   if (Date.now() - state.lostSpoken > 8000) {   // repeat every 8 s while lost
     state.lostSpoken = Date.now();
     vibrate([600, 200, 600]);
-    speak("Guide lost, please stop.", PRIO.alert, "en");
-    show("Guide lost, please stop.", "alert");
+    speak(state.lost.text, PRIO.alert, state.lost.lang);
+    show(state.lost.text, "alert");
   }
 }
 setInterval(() => {   // only once the socket has been opened: start-up (camera, mic) can take a while

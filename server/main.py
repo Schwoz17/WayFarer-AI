@@ -156,6 +156,12 @@ class Session:
         if self.out is not None:
             self.out.lang = self.lang
 
+    async def send_client_phrases(self) -> None:
+        """Phrases the phone must say on its own, when the laptop can't be reached ("Guide lost"),
+        in the user's language from the i18n table. The phone keeps them for offline use."""
+        await self.send({"type": "phrases", "lang": lang_of(self.lang),
+                         "phrases": {"guide_lost": t("guide_lost", self.lang)}})
+
     async def send(self, msg: dict) -> None:
         if self.closed:
             return
@@ -199,7 +205,7 @@ class Session:
         await self.send({"type": "alert", "kind": ev["kind"], "side": ev["side"], "urgency": ev["urgency"],
                          "say": text, "lang": self.lang if self.lang in ALERT_LANGS else "en", "frame_t": frame_t})
         log_event("alert", text, session=self.id, kind=ev["kind"], side=ev["side"],
-                  urgency=ev["urgency"], server_ms=round((time.time() * 1000 - frame_t), 1))
+                  urgency=ev["urgency"])
 
     # ---- inbound ---------------------------------------------------------
     def on_frame(self, payload: bytes) -> None:
@@ -217,6 +223,7 @@ class Session:
             self.set_lang(msg.get("lang"))
             if kind == "hello":
                 await self.send({"type": "status", "demo": config.DEMO_MODE, "models": models_status()})
+            await self.send_client_phrases()
         elif kind == "sensors":
             self.sensors = msg
             now = time.monotonic()
@@ -262,6 +269,7 @@ class Session:
         if name == "set_lang":
             self.set_lang(intent["lang"])
             await self.send({"type": "lang", "lang": self.lang})
+            await self.send_client_phrases()
             await self.say("answer", t("lang_set", self.lang))
         elif name == "help":
             await self.say("answer", t("help", L))
@@ -573,6 +581,7 @@ class Session:
         if text and lang != self.lang and prob >= 0.9 and len(text.split()) >= 3 and lang in SUPPORTED_LANGS:
             self.set_lang(lang)
             await self.send({"type": "lang", "lang": lang})
+            await self.send_client_phrases()
         await self.on_user_text(text, lang)
 
     # ---- background tasks ------------------------------------------------
@@ -619,7 +628,7 @@ class Session:
                 log_event("error", f"fast loop: {e}", session=self.id)
                 if time.monotonic() - self.fast_error_told > 60:
                     self.fast_error_told = time.monotonic()
-                    await self.say("guide", "Warning: hazard detection is not running. Use your cane with extra care.")
+                    await self.say("guide", t("fast_down", self.lang))
                 await asyncio.sleep(1.0)
                 continue
             now = time.monotonic()

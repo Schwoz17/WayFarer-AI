@@ -26,6 +26,8 @@ PHRASES: dict[str, dict[str, str]] = {
         "where_none": "I don't know where we are yet.",
         "route_saved": "Route saved.",
         "handover_building": "You're at the building. Looking for the entrance.",
+        "guide_lost": "Guide lost, please stop.",
+        "fast_down": "Warning: hazard detection is not running. Use your cane with extra care.",
         "handover_room": "We're at the entrance.",
         # navigator
         "nav_start_room": "Okay, going to room {room}. I'll read signs and room numbers as we walk. Walk slowly.",
@@ -81,6 +83,8 @@ PHRASES: dict[str, dict[str, str]] = {
         "where_none": "Je ne sais pas encore où nous sommes.",
         "route_saved": "Itinéraire enregistré.",
         "handover_building": "Vous êtes au bâtiment. Je cherche l'entrée.",
+        "guide_lost": "Guide perdu, arrêtez-vous.",
+        "fast_down": "Attention : la détection des obstacles ne fonctionne pas. Utilisez votre canne avec encore plus de prudence.",
         "handover_room": "Nous sommes à l'entrée.",
         "nav_start_room": "D'accord, direction salle {room}. Je lis les panneaux et les numéros. Marchez lentement.",
         "nav_start_floor": "D'accord, direction étage {floor}. Je cherche l'escalier ou l'ascenseur.",

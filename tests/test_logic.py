@@ -962,3 +962,22 @@ def test_policy_escalation_bypasses_cooldown():
     assert pol.filter([standing], 1.0) == []             # same thing again: cooldown
     assert pol.filter([coming], 1.2) == [coming]          # it started approaching: say it now
     assert pol.filter([coming], 2.0) == []                # and then the cooldown applies again
+
+
+def test_fast_down_and_guide_lost_are_translated():
+    from server.i18n import t
+    assert t("fast_down", "fr").startswith("Attention : la détection des obstacles ne fonctionne pas")
+    assert t("guide_lost", "fr") == "Guide perdu, arrêtez-vous."
+    assert t("guide_lost", "es") == "Guide lost, please stop."      # other languages fall back to English
+
+
+def test_eval_report_uses_only_phone_measured_latency():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+    import eval_report
+    rows = [{"event": "alert", "text": "Chair ahead", "t": 0.0, "extra": {"kind": "chair", "server_ms": -3000}},
+            {"event": "latency", "text": "alert", "t": 1.0, "extra": {"latency_ms": 420}}]
+    out = "\n".join(eval_report.summarise_events(rows))
+    assert "median 420 ms" in out and "frame -> sound on phone" in out
+    assert "-3000" not in out and "alert sent" not in out
