@@ -6,10 +6,18 @@ Wayfarer AI is an offline, multilingual sighted guide for blind and low-vision
 people. A chest-mounted Android phone streams its camera, microphone and sensors
 to a laptop over the laptop's own Wi-Fi hotspot. Every model runs on the laptop.
 Wayfarer reads signs, room numbers and arrows, translates them into the user's
-language, warns about hazards in the walking path in under a second, leads the
-user along offline OpenStreetMap paths to a building, finds its entrance and then
-the named room, and takes them back the way they came. It adds to the
+language, warns about hazards in the walking path (target: under a second), leads
+the user along offline OpenStreetMap paths to a building, finds its entrance and
+then the named room, and takes them back the way they came. It adds to the
 white cane; it never replaces it.
+
+**Status (11 Dec 2026):** tested offline on real hardware in a hostel corridor.
+Navigation start, guidance, head-height alerts and the "not sure" / "guide lost"
+safety fallbacks work. On a CPU-only laptop, alerts took 1.4–3.6 s and
+room-number OCR was too slow in low light, so the sign wasn't read. Sign
+translation, the return trip and outdoor routing are covered by the automated
+tests and demo mode, not yet by real-world trials. See the demo video and
+[Known gaps](#known-gaps).
 
 Design: [`SPEC.md`](SPEC.md) · Rules for this repo: [`CLAUDE.md`](CLAUDE.md)
 
