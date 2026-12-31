@@ -1,9 +1,9 @@
-name: Deploy phone app to GitHub Pages
+name: Deploy phone app to GitHub Pages (optional, manual)
 
+# The app is deployed on Netlify (netlify.toml). This GitHub Pages deploy is kept as a backup and
+# only runs when started by hand (Actions tab -> Run workflow), after Settings -> Pages ->
+# Source: GitHub Actions has been switched on.
 on:
-  push:
-    branches: [main]
-    paths: ["web/**", "scripts/fetch_web_assets.mjs", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:

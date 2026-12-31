@@ -41,6 +41,7 @@ WayFarer is moving onto the phone: open a link, tap **Start**, and everything ru
   - "Find the door, exit or a chair" with a beeping guide.
   - Phone-position check and automatic torch.
   - 6 languages, plus Yoruba, Hausa and Igbo (beta) with WayFarer's own voices ([`voice/`](voice/README.md)).
+- **Deploy:** connect the repo on [Netlify](https://www.netlify.com/). `netlify.toml` sets the build (tests, then model download) and the headers that let the models use several CPU cores. A GitHub Pages workflow is also included, manual-only.
 - Try the scripted demo (no camera needed): `…/index.html?demo=1`
 - Run locally: `node scripts/fetch_web_assets.mjs`, then `python -m http.server -d web 8000`, then open http://localhost:8000
 - Tests: `node --test web/tests/*.test.mjs`
