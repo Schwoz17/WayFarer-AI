@@ -1,0 +1,44 @@
+# Netlify: deploys the phone app (web/). Connect the repo in Netlify; these settings are read from here.
+[build]
+  publish = "web"
+  # Downloads the on-phone runtimes and models (not stored in git), builds the naming vocabulary,
+  # and fetches trained voices listed in web/voices/sources.json. Tests run first.
+  command = "node --test web/tests/*.test.mjs && node scripts/fetch_web_assets.mjs"
+
+[build.environment]
+  NODE_VERSION = "20"
+
+# Cross-origin isolation lets the models use several CPU cores (multi-threaded WebAssembly),
+# which makes reading and depth faster on phones without good WebGPU. Everything WayFarer loads
+# is served from this same site, so this is safe.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Cross-Origin-Opener-Policy = "same-origin"
+    Cross-Origin-Embedder-Policy = "require-corp"
+    Cross-Origin-Resource-Policy = "same-origin"
+    Permissions-Policy = "camera=(self), microphone=(self), accelerometer=(self), gyroscope=(self), magnetometer=(self)"
+    X-Content-Type-Options = "nosniff"
+
+# Models and runtimes are large and versioned by deploy: cache them hard. App code: always revalidate.
+[[headers]]
+  for = "/models/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800"
+[[headers]]
+  for = "/vendor/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800"
+[[headers]]
+  for = "/js/*"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/*.webmanifest"
+  [headers.values]
+    Content-Type = "application/manifest+json"

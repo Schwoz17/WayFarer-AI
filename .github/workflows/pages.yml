@@ -1,0 +1,42 @@
+name: Deploy phone app to GitHub Pages (optional, manual)
+
+# The app is deployed on Netlify (netlify.toml). This GitHub Pages deploy is kept as a backup and
+# only runs when started by hand (Actions tab -> Run workflow), after Settings -> Pages ->
+# Source: GitHub Actions has been switched on.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Unit tests (hazard logic, alert policy, phrases)
+        run: node --test web/tests/*.test.mjs
+      - name: Fetch on-phone runtimes and models
+        run: node scripts/fetch_web_assets.mjs
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

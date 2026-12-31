@@ -11,3 +11,8 @@ certs/*
 routes/
 maps/*
 !maps/sample/
+
+# Phone app: runtimes and models fetched by scripts/fetch_web_assets.mjs
+web/vendor/
+web/models/
+web/voices/*/
