@@ -14,6 +14,8 @@ import { StairGuide, stairsFromDepth } from "./stairs.js";
 import { CROPS, confidentName, kindOf } from "./vocab.js";
 import { EvalLog } from "./evallog.js";
 import { initGuide } from "./guide.js";
+import { initUI } from "./ui.js";
+import { findTargetName } from "./phrases.js";
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -25,7 +27,7 @@ const S = {
   video: null, w: 640, h: 480, detector: null, busy: false,
   lastProcessed: 0, lost: false, lostSaidAt: 0, frames: 0, fps: 0, detMs: 0,
   lastDets: [], depth: null, visionBusy: false, depthMs: 0, depthName: "", depthOn: CFG.DEPTH_ENABLED,
-  names: null, namesMs: 0, namingName: "", wantSides: false,
+  names: null, namesMs: 0, namingName: "", wantSides: false, recent: [], statusText: "", lastDetsAt: 0,
   steps: null, started: false,   // null until the phone reports motion: assume walking (safer)
 };
 if (!LANGS[S.lang]) S.lang = "en";
@@ -89,7 +91,7 @@ function show(text, alert = false) {
   el.textContent = text;
   el.className = alert ? "alert" : "";
 }
-function status(text, ok = true) { $("status").textContent = text; $("dot").className = ok ? "dot on" : "dot"; }
+function status(text, ok = true) { S.statusText = text; $("dot").className = ok ? "dot on" : "dot"; }
 
 /* ---------------- camera ---------------- */
 async function startCamera() {
@@ -115,7 +117,7 @@ function onFrame(nowMs, meta) {
     try {
       const dets = S.detector.detect(S.video, nowMs || tFrame);
       S.detMs = performance.now() - tFrame;
-      S.lastDets = dets;
+      S.lastDets = dets; S.lastDetsAt = tFrame;
       const tS = tFrame / 1000;
       const matched = tracker.update(dets, tS);
       const disp = S.depth && tFrame - S.depth.at < CFG.DEPTH_MAX_AGE_MS ? S.depth : null;
@@ -156,6 +158,9 @@ function alert(ev, tFrame) {
   player.vibrate(ev.side, ev.urgency);
   player.say(text, PRIO.alert);
   guide.noteSpoken();
+  ui.flash();
+  S.recent.push({ kind: ev.kind, side: ev.side, urgency: ev.urgency, approaching: !!ev.approaching, label: text, t: performance.now() });
+  if (S.recent.length > 12) S.recent.shift();
   const latency = performance.now() - tFrame;
   log.add({ type: "alert", kind: ev.name ? `${ev.kind}:${ev.name}` : ev.kind, side: ev.side, urgency: ev.urgency, approaching: !!ev.approaching,
     latency_ms: Math.round(latency), text });
@@ -214,6 +219,7 @@ function onVision(now) {
     const alertPrio = out.prio === "alert";
     if (alertPrio || out.urgency >= 3) { player.tone(geo ? geo.side : "centre", out.urgency || 2); player.vibrate("centre", out.urgency || 2); }
     player.say(text, alertPrio ? PRIO.alert : PRIO.guide, { keep: out.key.endsWith("_edge") || out.key.endsWith("_seen") });
+    if (alertPrio) { ui.flash(); if (out.key.startsWith("drop_")) S.recent.push({ kind: "drop", side: geo ? geo.side : "centre", urgency: 3, label: text.split(".")[0], t: performance.now() }); }
     log.add({ type: alertPrio ? "alert" : "guide", kind: out.key, side: geo ? geo.side : "", text, latency_ms: alertPrio && S.depth ? Math.round(now - S.depth.at + (S.depthMs || 0)) : undefined });
   }
 }
@@ -270,6 +276,10 @@ function updateModels() {
 }
 function updateStats() {
   const st = log.stats();
+  const kpi = (v, label) => `<div class="kpi"><b>${v}</b><span>${label}</span></div>`;
+  $("kpis").innerHTML = kpi(S.fps, "fps") + kpi(st.medianLatency ?? "—", "ms alert") + kpi(st.alerts, "warnings");
+  const tail = log.rows.filter((r) => ["alert", "guide", "answer", "command"].includes(r.type)).slice(-8).reverse();
+  $("logTail").innerHTML = tail.map((r) => `<li class="${r.type}"><span class="t">${r.t.slice(11, 19)}</span>${(r.text || r.kind || "").replace(/[<>&]/g, "")}</li>`).join("");
   $("stats").textContent = `${S.fps} fps · detector ${S.detMs.toFixed(0)} ms · depth ${S.depthMs ? S.depthMs.toFixed(0) + " ms" : "—"} · naming ${S.namesMs ? S.namesMs.toFixed(0) + " ms" : "—"} · ` +
     `alerts ${st.alerts} · median alert ${st.medianLatency ?? "—"} ms · ${guide.status()}`;
 }
@@ -292,7 +302,24 @@ async function describeAhead() {
   log.add({ type: "answer", text });
 }
 
-const guide = initGuide({ S, player, log, L, BASE, CFG, $, DEMO, setModel, show, describeAhead: () => describeAhead() });
+const guide = initGuide({ S, player, log, L, BASE, CFG, $, DEMO, setModel, show, describeAhead: () => describeAhead(), quiet: () => ui.quiet() });
+
+// What the screen shows: mode, fresh detections, recent warnings, stairs, find arrow, room progress.
+function uiState() {
+  const G = guide.G, nowMs = performance.now();
+  let mode = !S.started ? "loading" : S.lost ? "lost" : stairGuide.state !== "idle" ? "stairs" : G.find ? "finding" : G.nav.active ? "navigating" : "watching";
+  const lang = L();
+  const st = { mode, w: S.w, h: S.h, lost: S.lost, dets: nowMs - S.lastDetsAt < 700 ? S.lastDets : [], events: S.recent };
+  if (mode === "loading") st.label = S.statusText;
+  if (stairGuide.state !== "idle") {
+    const key = stairGuide.dir === "down" ? "stairs_down" : stairGuide.dir === "escalator" ? "escalator" : "stairs_up";
+    st.stairs = { dir: stairGuide.dir, side: stairGuide.side, label: (LABELS[lang] || LABELS.en)[key] || LABELS.en[key] };
+  }
+  if (G.find) { st.find = { bearing: G.bearing ?? null, name: findTargetName(G.findTarget, lang) }; st.findName = st.find.name; }
+  if (G.nav.active) { st.navRoom = G.nav.goal.room; st.navPlace = G.nav.goal.place ? t(`place_${G.nav.goal.place}`, lang) : ""; st.navSeen = [...new Set(G.nav.seenRooms.map((r) => r[1]))]; }
+  return st;
+}
+const ui = initUI({ $, player, L, getState: uiState, onLanguage: async (code) => { langSel.value = code; await setLanguage(code); } });
 
 async function start() {
   if (S.started) return;
@@ -323,6 +350,7 @@ async function start() {
   S.started = true; S.lastProcessed = performance.now();
   status("Watching", true);
   player.say(t("ready", L()), PRIO.guide, { keep: true });
+  ui.maybeOnboard();
   setInterval(watchdog, 250);
   guide.start();
   schedule();
@@ -345,7 +373,6 @@ document.querySelectorAll("#quick button[data-cmd]").forEach((b) => b.addEventLi
 const langSel = $("lang");
 for (const [code, name] of Object.entries(LANGS)) langSel.add(new Option(name, code, false, code === S.lang));
 langSel.addEventListener("change", () => setLanguage(langSel.value));
-$("mute").addEventListener("click", () => { player.muteTones = !player.muteTones; $("mute").textContent = player.muteTones ? "Unmute tones" : "Mute tones"; });
 $("export").addEventListener("click", () => log.download());
 $("showPreview").addEventListener("change", (e) => { $("preview").hidden = !e.target.checked; });
 if (DEMO) $("demoBadge").hidden = false;

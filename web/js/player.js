@@ -8,6 +8,8 @@ export class Player {
     this.lang = lang; this.onSay = onSay;
     this.queue = []; this.speaking = null; this.ctx = null; this.muteTones = false;
     this.lastSpokenAt = 0; this.lastText = "";
+    this.rateScale = 1;      // settings: talking speed
+    this.vibrationOnly = false;   // settings: no speech or tones, buzz + text instead
     this.ownVoice = null;   // OwnVoice for languages phones have no voice for (Yoruba, Hausa, Igbo)
     this.source = null;
     this.synth = typeof speechSynthesis !== "undefined" ? speechSynthesis : null;
@@ -55,12 +57,16 @@ export class Player {
     this.speaking = item; this.lastSpokenAt = now;
     if (item.prio !== PRIO.alert || !this.lastText) this.lastText = item.text;
     this.onSay(item);
+    if (this.vibrationOnly) {       // text on screen + a buzz; alerts already buzz with their own pattern
+      if (item.prio !== PRIO.alert) { try { navigator.vibrate && navigator.vibrate(item.prio === PRIO.guide ? [40] : [20, 40, 20]); } catch (e) {} }
+      setTimeout(() => this.done(item), 700); return;
+    }
     if (this.ownVoice && this.ownVoice.ready && item.lang === this.ownVoice.lang) { this.playOwn(item); return; }
     if (!this.synth) { setTimeout(() => this.done(item), 300); return; }
     const u = new SpeechSynthesisUtterance(item.text);
     u.lang = item.lang;
     const v = this.voice(item.lang); if (v) u.voice = v;
-    u.rate = item.prio === PRIO.alert ? 1.25 : 1.1;
+    u.rate = (item.prio === PRIO.alert ? 1.25 : 1.1) * this.rateScale;
     u.onend = u.onerror = () => this.done(item);
     // Chrome on Android sometimes drops a speak() straight after cancel(): small delay.
     setTimeout(() => this.synth.speak(u), item.prio === PRIO.alert ? 40 : 0);
@@ -74,7 +80,7 @@ export class Player {
       const buf = this.ctx.createBuffer(1, audio.length, this.ownVoice.sampleRate);
       buf.copyToChannel(audio, 0);
       const src = this.ctx.createBufferSource();
-      src.buffer = buf; src.playbackRate.value = item.prio === PRIO.alert ? 1.12 : 1.0;
+      src.buffer = buf; src.playbackRate.value = (item.prio === PRIO.alert ? 1.12 : 1.0) * Math.min(1.3, this.rateScale);
       src.connect(this.ctx.destination);
       src.onended = () => { if (this.source === src) this.source = null; this.done(item); };
       this.source = src; src.start();

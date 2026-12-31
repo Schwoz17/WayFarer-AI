@@ -44,6 +44,14 @@ Safety rules carried over from CLAUDE.md:
    - **Nigerian voices:** Piper voices distilled from YarnGPT2 speech (`voice/`, `web/js/piper.js`, `voice-worker.js`). It speaks English until a voice is installed. Yoruba, Hausa and Igbo text is an AI draft that needs native-speaker review (`voice/REVIEW_*.md`).
    - *Check:* 88 unit tests. A Chrome run with stand-in models: "take me to room two oh four" walked 201→202→203→204 with correct side guidance and arrival, "find the door" found a door on the right and beeped, and the floor-pointing warning fired.
    - *Still to check on a real phone:* OCR speed and accuracy on real door plates in corridor light (target: under 2 s per read), and whether Chrome's speech recognition works offline on your phone.
+1d. **UI upgrade (done in code).**
+   - Live hazard radar inside the "What's ahead?" button: walking path, things by angle and distance, warnings in red with a pulse, stairs icon, find-arrow. It's for low-vision users, helpers and demos, and is aria-hidden.
+   - Colour-coded mode banner (Watching, Going to room 204, Finding door, Stairs, Guide lost), a strip showing the room numbers seen so far, and a red flash on warnings.
+   - First-run setup: language, phone-position check with live ✓/↓/↑, left/right sound and vibration test, spoken tutorial.
+   - Helper view as a dashboard (commands, camera with path overlay, live numbers, models, recent events).
+   - Logo and type system.
+   - Settings: text size, 3 high-contrast themes, talking speed, quiet mode, beeps on/off, vibration-only. Reduced motion is respected.
+   - The two big buttons and all screen-reader labels are unchanged.
 2. **Reading signs and room numbers.** Uses PP-OCRv4 mobile (det + rec, ONNX, Apache-2.0) through onnxruntime-web, run only on regions likely to hold text. Includes the room-number parser, floor parser and phrasebook translation from `server/slow_loop.py`.
    - *Target:* "Room 204" read in under 2 s on a mid-range phone, in corridor light.
 3. **Voice and navigator.** Uses Web Speech recognition (on-device where Chrome supports it), with buttons as the fallback. Ports `server/navigator.py`: goal chain, door-number trend, wrong-way detection, the 5 s silence guard and "not sure, stop and turn".

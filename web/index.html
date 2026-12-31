@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="yellow">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -10,54 +10,111 @@
 <link rel="stylesheet" href="style.css">
 <title>WayFarer AI</title>
 </head>
-<body>
-  <button id="start" aria-label="Start WayFarer. Double tap to begin. Point the back camera forward, at chest height.">
-    <span class="big">Start WayFarer</span>
-    <span class="small">Wear the phone on your chest, back camera facing forward</span>
+<body data-mode="loading">
+  <button id="start" aria-label="Start WayFarer. Double tap to begin. Wear the phone on your chest, back camera facing forward.">
+    <svg class="logo" viewBox="0 0 512 512" aria-hidden="true"><circle cx="256" cy="256" r="168" fill="none" stroke="currentColor" stroke-width="30"/><path d="M256 112 L302 256 L256 400 L210 256 Z" fill="currentColor"/><circle cx="256" cy="256" r="22" fill="var(--start-bg)"/></svg>
+    <span class="wordmark">WayFarer</span>
+    <span class="big">Start</span>
+    <span class="small">Wear the phone on your chest,<br>back camera facing forward</span>
+    <span class="tiny">Works offline · No data leaves your phone</span>
   </button>
 
   <main id="main" hidden>
-    <div id="bar" aria-hidden="true">
-      <span class="dot" id="dot"></span><span id="status">Starting…</span>
+    <header id="bar">
+      <svg class="mark" viewBox="0 0 512 512" aria-hidden="true"><circle cx="256" cy="256" r="168" fill="none" stroke="currentColor" stroke-width="40"/><path d="M256 112 L302 256 L256 400 L210 256 Z" fill="currentColor"/></svg>
+      <span class="dot" id="dot" aria-hidden="true"></span>
+      <span id="status" role="status">Starting…</span>
       <span id="demoBadge" class="badge" hidden>DEMO</span>
-    </div>
+      <button id="gear" type="button" aria-label="Settings">⚙</button>
+    </header>
+    <div id="navStrip" hidden aria-hidden="true"></div>
+
     <button id="ahead" aria-label="What's ahead? Tap to hear what is in front of you. Press and hold to repeat.">
-      <span class="big">What's ahead?</span>
-      <span class="small">Tap to hear · hold to repeat</span>
-    </button>
-    <button id="talk" aria-label="Talk. Tap, then say for example: take me to room 204, find the door, find the exit, read the signs, or stop.">
-      <span class="big">Talk</span>
-      <span class="small">“Take me to room 204” · “Find the door”</span>
+      <canvas id="radar" aria-hidden="true"></canvas>
+      <span class="hint" aria-hidden="true"><b>What's ahead?</b> tap to hear · hold to repeat</span>
     </button>
     <div id="say" aria-live="polite"></div>
+    <button id="talk" aria-label="Talk. Tap, then say for example: take me to room 204, find the door, find the exit, read the signs, or stop.">
+      <span class="big">🎙 Talk</span>
+      <span class="small">“Take me to room 204” · “Find the door”</span>
+    </button>
+
     <details id="helper">
-      <summary>Sighted helper and testing tools</summary>
-      <form id="typed" class="row">
-        <input id="cmd" placeholder="Type a command, e.g. take me to room 204" autocomplete="off" aria-label="Command">
-        <button type="submit">Send</button>
-      </form>
-      <div id="quick" class="row">
-        <button data-cmd="Take me to room 204">Room 204</button>
-        <button data-cmd="Find the door">Find door</button>
-        <button data-cmd="Find the exit">Find exit</button>
-        <button data-cmd="Find a chair">Find chair</button>
-        <button data-cmd="Read the signs">Read signs</button>
-        <button data-cmd="Stop">Stop</button>
+      <summary>Sighted helper view</summary>
+      <div class="cards">
+        <section class="card">
+          <h3>Commands</h3>
+          <form id="typed" class="row">
+            <input id="cmd" placeholder="e.g. take me to room 204" autocomplete="off" aria-label="Type a command">
+            <button type="submit">Send</button>
+          </form>
+          <div id="quick" class="row">
+            <button data-cmd="Take me to room 204">Room 204</button>
+            <button data-cmd="Find the door">Find door</button>
+            <button data-cmd="Find the exit">Find exit</button>
+            <button data-cmd="Find a chair">Find chair</button>
+            <button data-cmd="Read the signs">Read signs</button>
+            <button data-cmd="Stop" class="danger">Stop</button>
+          </div>
+        </section>
+        <section class="card">
+          <h3>Camera <label class="inline"><input type="checkbox" id="showPreview" checked> show</label></h3>
+          <canvas id="preview" width="320" height="240" aria-hidden="true"></canvas>
+          <p class="legend"><span class="sw path"></span> walking path <span class="sw box"></span> detections</p>
+        </section>
+        <section class="card">
+          <h3>Live</h3>
+          <div id="kpis" class="kpis"></div>
+          <p id="stats" class="mono"></p>
+        </section>
+        <section class="card">
+          <h3>Models</h3>
+          <p id="models" class="mono"></p>
+          <p id="voiceNote" class="note"></p>
+        </section>
+        <section class="card wide">
+          <h3>Recent <button id="export" type="button">Export log (CSV)</button></h3>
+          <ol id="logTail" class="log"></ol>
+        </section>
       </div>
-      <div class="row">
-        <label>Language <select id="lang" aria-label="Language"></select></label>
-        <button id="mute" type="button">Mute tones</button>
-        <button id="export" type="button">Export log (CSV)</button>
-        <label><input type="checkbox" id="showPreview" checked> Camera view</label>
-      </div>
-      <p id="voiceNote" class="note"></p>
-      <canvas id="preview" width="320" height="240" aria-hidden="true"></canvas>
-      <p id="models"></p>
-      <p id="stats"></p>
       <p class="note">Everything runs on this phone. No frames or recordings leave it or are saved.
         WayFarer adds to a cane or guide dog. It does not replace them, and it never says a road is safe to cross.</p>
     </details>
   </main>
+
+  <section id="settings" class="sheet" role="dialog" aria-modal="true" aria-labelledby="setTitle" hidden>
+    <div class="sheet-head"><h2 id="setTitle">Settings</h2><button id="closeSettings" type="button" aria-label="Close settings">Done</button></div>
+    <label class="field">Language <select id="lang" aria-label="Language"></select></label>
+    <fieldset><legend>Text size</legend>
+      <button data-set="textSize" data-value="S">A</button><button data-set="textSize" data-value="M">A+</button>
+      <button data-set="textSize" data-value="L">A++</button><button data-set="textSize" data-value="XL">A+++</button></fieldset>
+    <fieldset><legend>Colours</legend>
+      <button data-set="theme" data-value="yellow" class="swatch yellow">Yellow on black</button>
+      <button data-set="theme" data-value="white" class="swatch white">White on black</button>
+      <button data-set="theme" data-value="light" class="swatch light">Black on white</button></fieldset>
+    <fieldset><legend>Talking speed</legend>
+      <button data-set="speechRate" data-value="0.8">Slower</button><button data-set="speechRate" data-value="1">Normal</button>
+      <button data-set="speechRate" data-value="1.25">Faster</button><button data-set="speechRate" data-value="1.5">Fastest</button></fieldset>
+    <fieldset><legend>How much I talk</legend>
+      <button data-set="verbosity" data-value="normal">Normal</button>
+      <button data-set="verbosity" data-value="quiet">Quiet: warnings in words, "still guiding" as a soft tick</button></fieldset>
+    <label class="toggle"><input type="checkbox" id="tonesOn"> Beeps on the side of a danger</label>
+    <label class="toggle"><input type="checkbox" id="vibrationOnly"> Vibration only (no speech or beeps; for noisy places)</label>
+    <button id="replayTour" type="button" class="wide">Replay the setup and tutorial</button>
+  </section>
+
+  <section id="onboard" class="sheet full" role="dialog" aria-modal="true" aria-labelledby="obTitle" hidden>
+    <div class="sheet-head"><h2 id="obTitle">Welcome to WayFarer</h2><span id="obCount" class="count"></span></div>
+    <p id="obText" class="ob-text" aria-live="polite"></p>
+    <div data-step="ob_lang"><div id="obLangs" class="lang-grid"></div></div>
+    <div data-step="ob_mount" hidden><div id="obPose" class="pose" aria-hidden="true">…</div></div>
+    <div data-step="ob_sound" hidden><button id="obTest" type="button" class="big-btn">▶ Play test</button></div>
+    <div data-step="ob_tour" hidden>
+      <ol class="tour"><li><b>Top:</b> what's ahead (tap), repeat (hold)</li><li><b>Bottom:</b> Talk</li><li><b>Warnings:</b> beep on the danger's side, buzz, a few words</li><li>Adds to your cane. Never says "safe to cross".</li></ol>
+    </div>
+    <div class="ob-actions"><button id="obSkip" type="button">Skip</button><button id="obNext" type="button" class="primary">Next</button></div>
+  </section>
+
   <video id="video" playsinline muted autoplay></video>
 <script type="module" src="js/app.js"></script>
 </body>
