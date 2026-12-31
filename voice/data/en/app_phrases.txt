@@ -1,0 +1,349 @@
+Okay, going to room 204. I'll read signs and room numbers as we walk. Walk slowly.
+Okay, going to room 105. I'll read signs and room numbers as we walk. Walk slowly.
+Okay, going to room B12. I'll read signs and room numbers as we walk. Walk slowly.
+Okay, going to room 317. I'll read signs and room numbers as we walk. Walk slowly.
+Okay, going to floor 1. I'll look for stairs or a lift.
+Okay, going to floor 2. I'll look for stairs or a lift.
+Okay, going to floor 3. I'll look for stairs or a lift.
+Okay, looking for the exit. I'll read the signs as we walk.
+Room 204 should be on floor 1.
+Room 204 should be on floor 2.
+Room 204 should be on floor 3.
+Room 105 should be on floor 1.
+Room 105 should be on floor 2.
+Room 105 should be on floor 3.
+Room B12 should be on floor 1.
+Room B12 should be on floor 2.
+Room B12 should be on floor 3.
+Room 317 should be on floor 1.
+Room 317 should be on floor 2.
+Room 317 should be on floor 3.
+You're at room 204. The door is left.
+You're at room 105. The door is left.
+You're at room B12. The door is left.
+You're at room 317. The door is left.
+You're at room 204. The door is .
+You're at room 105. The door is .
+You're at room B12. The door is .
+You're at room 317. The door is .
+You're at room 204. The door is right.
+You're at room 105. The door is right.
+You're at room B12. The door is right.
+You're at room 317. The door is right.
+exit: left.
+exit: .
+exit: right.
+Room 204 is the next door left.
+Room 105 is the next door left.
+Room B12 is the next door left.
+Room 317 is the next door left.
+Room 204 is the next door .
+Room 105 is the next door .
+Room B12 is the next door .
+Room 317 is the next door .
+Room 204 is the next door right.
+Room 105 is the next door right.
+Room B12 is the next door right.
+Room 317 is the next door right.
+Room 203 left. Keep going straight.
+Room 206 left. Keep going straight.
+Room 203 . Keep going straight.
+Room 206 . Keep going straight.
+Room 203 right. Keep going straight.
+Room 206 right. Keep going straight.
+Room numbers are going away from 204. Please stop, and turn around slowly.
+Room numbers are going away from 105. Please stop, and turn around slowly.
+Room numbers are going away from B12. Please stop, and turn around slowly.
+Room numbers are going away from 317. Please stop, and turn around slowly.
+These are floor 1 rooms. Room 204 is on floor 1. Let's find the stairs or a lift.
+These are floor 1 rooms. Room 204 is on floor 2. Let's find the stairs or a lift.
+These are floor 1 rooms. Room 204 is on floor 3. Let's find the stairs or a lift.
+These are floor 1 rooms. Room 105 is on floor 1. Let's find the stairs or a lift.
+These are floor 1 rooms. Room 105 is on floor 2. Let's find the stairs or a lift.
+These are floor 1 rooms. Room 105 is on floor 3. Let's find the stairs or a lift.
+These are floor 1 rooms. Room B12 is on floor 1. Let's find the stairs or a lift.
+These are floor 1 rooms. Room B12 is on floor 2. Let's find the stairs or a lift.
+These are floor 1 rooms. Room B12 is on floor 3. Let's find the stairs or a lift.
+These are floor 1 rooms. Room 317 is on floor 1. Let's find the stairs or a lift.
+These are floor 1 rooms. Room 317 is on floor 2. Let's find the stairs or a lift.
+These are floor 1 rooms. Room 317 is on floor 3. Let's find the stairs or a lift.
+We need to go up to floor 1.
+We need to go up to floor 2.
+We need to go up to floor 3.
+We need to go down to floor 1.
+We need to go down to floor 2.
+We need to go down to floor 3.
+Lift on your left. Press the button for floor 1.
+Lift on your left. Press the button for floor 2.
+Lift on your left. Press the button for floor 3.
+Lift ahead. Press the button for floor 1.
+Lift ahead. Press the button for floor 2.
+Lift ahead. Press the button for floor 3.
+Lift on your right. Press the button for floor 1.
+Lift on your right. Press the button for floor 2.
+Lift on your right. Press the button for floor 3.
+Stairs on your left. Go up.
+Stairs ahead. Go up.
+Stairs on your right. Go up.
+We're on floor 1 now. Look for room 204.
+We're on floor 2 now. Look for room 204.
+We're on floor 3 now. Look for room 204.
+We're on floor 1 now. Look for room 105.
+We're on floor 2 now. Look for room 105.
+We're on floor 3 now. Look for room 105.
+We're on floor 1 now. Look for room B12.
+We're on floor 2 now. Look for room B12.
+We're on floor 3 now. Look for room B12.
+We're on floor 1 now. Look for room 317.
+We're on floor 2 now. Look for room 317.
+We're on floor 3 now. Look for room 317.
+Keep walking slowly. I'm looking for signs and room numbers.
+I'm not sure which way to go. Please stop, and turn slowly so I can look around.
+Keep going straight.
+Guidance stopped. Tell me where to go when you are ready.
+Okay, carrying on.
+We're not going anywhere yet. Say, for example: take me to room 204.
+I don't know where we are yet.
+Sign: Exit, on your left.
+Sign: Exit, ahead.
+Sign: Exit, on your right.
+I can't read any signs right now. Try turning slowly.
+Reading.
+Listening.
+Sorry, I didn't catch that. Try again.
+Sorry, I didn't understand. You can say: take me to room 204, find the door, find the exit, what's ahead, read the signs, or stop.
+Voice commands aren't available on this phone. Use the buttons instead.
+I can't read text on this phone right now.
+, very close
+, about 2 metres
+, about 4 metres
+toilets
+exit
+lift
+stairs
+reception
+entrance
+to the left
+to the right
+straight ahead
+upstairs
+downstairs
+on your left
+on your right
+up
+down
+WayFarer is starting. It adds to your cane. It does not replace it.
+WayFarer is ready. Walk slowly. Tap the screen to hear what is ahead.
+Loading the vision models. Please wait.
+Guide lost, please stop.
+Guide is back.
+I can't use the camera. Please allow camera access, then start again.
+Hazard detection could not start. Use your cane with extra care.
+Head-level detection is off on this phone. Use your cane with extra care.
+I don't see anything close in front of you.
+I can see .
+and
+I haven't said anything yet.
+Stop. The ground drops right in front of you. Check with your cane.
+Stop. Open gutter right in front of you.
+Stop. Kerb right in front of you. Check with your cane.
+Stop. Hole in the ground right in front of you.
+Stairs ahead. I'm not sure if they go up or down. Please stop and check with your cane.
+Stairs going up, on your left. Walk slowly.
+Stairs going up, ahead. Walk slowly.
+Stairs going up, on your right. Walk slowly.
+Careful. Stairs going down, on your left. Walk slowly.
+Careful. Stairs going down, ahead. Walk slowly.
+Careful. Stairs going down, on your right. Walk slowly.
+Escalator, on your left. Walk slowly.
+Escalator, ahead. Walk slowly.
+Escalator, on your right. Walk slowly.
+The stairs are a little to your left. Turn slightly left.
+The stairs are a little to your . Turn slightly .
+The stairs are a little to your right. Turn slightly right.
+I can't see the stairs any more. Please stop and turn slowly.
+Stop. The first step is just ahead. Find it with your cane and hold the handrail. Then go up.
+Stop. The stairs go down right in front of you. Find the edge with your cane and hold the handrail.
+Stop. The escalator is just ahead. Hold the handrail and step on carefully.
+Going up. Keep holding the handrail.
+Going down. Keep holding the handrail.
+On the escalator. Hold the handrail.
+The stairs seem to end here. Check with your cane before walking on.
+Person, left
+Person approaching, left
+Person ahead
+Person approaching ahead
+Person, right
+Person approaching, right
+Car, left
+Car approaching, left
+Car ahead
+Car approaching ahead
+Car, right
+Car approaching, right
+Bus, left
+Bus approaching, left
+Bus ahead
+Bus approaching ahead
+Bus, right
+Bus approaching, right
+Truck, left
+Truck approaching, left
+Truck ahead
+Truck approaching ahead
+Truck, right
+Truck approaching, right
+Motorbike, left
+Motorbike approaching, left
+Motorbike ahead
+Motorbike approaching ahead
+Motorbike, right
+Motorbike approaching, right
+Bicycle, left
+Bicycle approaching, left
+Bicycle ahead
+Bicycle approaching ahead
+Bicycle, right
+Bicycle approaching, right
+Train, left
+Train approaching, left
+Train ahead
+Train approaching ahead
+Train, right
+Train approaching, right
+Dog, left
+Dog approaching, left
+Dog ahead
+Dog approaching ahead
+Dog, right
+Dog approaching, right
+Horse, left
+Horse approaching, left
+Horse ahead
+Horse approaching ahead
+Horse, right
+Horse approaching, right
+Cow, left
+Cow approaching, left
+Cow ahead
+Cow approaching ahead
+Cow, right
+Cow approaching, right
+Cat, left
+Cat approaching, left
+Cat ahead
+Cat approaching ahead
+Cat, right
+Cat approaching, right
+Chair, left
+Chair ahead
+Chair, right
+Bench, left
+Bench ahead
+Bench, right
+Table, left
+Table ahead
+Table, right
+Plant, left
+Plant ahead
+Plant, right
+Hydrant, left
+Hydrant ahead
+Hydrant, right
+Suitcase, left
+Suitcase ahead
+Suitcase, right
+Sofa, left
+Sofa ahead
+Sofa, right
+Obstacle, left
+Obstacle ahead
+Obstacle, right
+Head-level obstacle, left
+Head-level obstacle ahead
+Head-level obstacle, right
+Stairs, left
+Stairs ahead
+Stairs, right
+Dustbin, left
+Dustbin ahead
+Dustbin, right
+Pole, left
+Pole ahead
+Pole, right
+Pillar, left
+Pillar ahead
+Pillar, right
+Tree, left
+Tree ahead
+Tree, right
+Wall, left
+Wall ahead
+Wall, right
+Door, left
+Door ahead
+Door, right
+Glass door, left
+Glass door ahead
+Glass door, right
+Lift, left
+Lift ahead
+Lift, right
+Fence, left
+Fence ahead
+Fence, right
+Barrier, left
+Barrier ahead
+Barrier, right
+Boxes, left
+Boxes ahead
+Boxes, right
+Bucket, left
+Bucket ahead
+Bucket, right
+Generator, left
+Generator ahead
+Generator, right
+Stall, left
+Stall ahead
+Stall, right
+Bush, left
+Bush ahead
+Bush, right
+Signboard, left
+Signboard ahead
+Signboard, right
+Stairs going up, left
+Stairs going up ahead
+Stairs going up, right
+Stairs going down, left
+Stairs going down ahead
+Stairs going down, right
+Escalator, left
+Escalator ahead
+Escalator, right
+Ramp, left
+Ramp ahead
+Ramp, right
+Open gutter, left
+Open gutter ahead
+Open gutter, right
+Pothole, left
+Pothole ahead
+Pothole, right
+Kerb, left
+Kerb ahead
+Kerb, right
+Puddle, left
+Puddle ahead
+Puddle, right
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9

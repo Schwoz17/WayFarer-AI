@@ -30,6 +30,22 @@ phone (Chrome, chest mount)  --HTTPS WebSocket over the laptop hotspot-->  lapto
 
 ---
 
+
+## Phone-only app (v2, in progress)
+
+WayFarer is moving onto the phone: open a link, tap **Start**, and everything runs on the phone, offline after the first load. Code is in [`web/`](web/) and the plan is in [`docs/V2_PLAN.md`](docs/V2_PLAN.md).
+
+- **What it does on the phone:**
+  - Hazard warnings, naming obstacles (dustbin, pole, gutter…), and stair guidance.
+  - Reading room numbers and "take me to room 204".
+  - "Find the door, exit or a chair" with a beeping guide.
+  - Phone-position check and automatic torch.
+  - 6 languages, plus Yoruba, Hausa and Igbo (beta) with WayFarer's own voices ([`voice/`](voice/README.md)).
+- Try the scripted demo (no camera needed): `…/index.html?demo=1`
+- Run locally: `node scripts/fetch_web_assets.mjs`, then `python -m http.server -d web 8000`, then open http://localhost:8000
+- Tests: `node --test web/tests/*.test.mjs`
+- Tune in the field with address-bar settings, e.g. `?HEAD_MIN_COVER=0.25&ALERT_COOLDOWN_S=6`
+
 ## Run on my laptop
 
 These are exact commands for **Windows 10/11** in **PowerShell**. Do steps 1–7

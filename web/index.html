@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="description" content="WayFarer AI: an offline sighted-guide app for blind and low-vision people. Runs on your phone, no internet needed.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<title>WayFarer AI</title>
+</head>
+<body>
+  <button id="start" aria-label="Start WayFarer. Double tap to begin. Point the back camera forward, at chest height.">
+    <span class="big">Start WayFarer</span>
+    <span class="small">Wear the phone on your chest, back camera facing forward</span>
+  </button>
+
+  <main id="main" hidden>
+    <div id="bar" aria-hidden="true">
+      <span class="dot" id="dot"></span><span id="status">Starting…</span>
+      <span id="demoBadge" class="badge" hidden>DEMO</span>
+    </div>
+    <button id="ahead" aria-label="What's ahead? Tap to hear what is in front of you. Press and hold to repeat.">
+      <span class="big">What's ahead?</span>
+      <span class="small">Tap to hear · hold to repeat</span>
+    </button>
+    <button id="talk" aria-label="Talk. Tap, then say for example: take me to room 204, find the door, find the exit, read the signs, or stop.">
+      <span class="big">Talk</span>
+      <span class="small">“Take me to room 204” · “Find the door”</span>
+    </button>
+    <div id="say" aria-live="polite"></div>
+    <details id="helper">
+      <summary>Sighted helper and testing tools</summary>
+      <form id="typed" class="row">
+        <input id="cmd" placeholder="Type a command, e.g. take me to room 204" autocomplete="off" aria-label="Command">
+        <button type="submit">Send</button>
+      </form>
+      <div id="quick" class="row">
+        <button data-cmd="Take me to room 204">Room 204</button>
+        <button data-cmd="Find the door">Find door</button>
+        <button data-cmd="Find the exit">Find exit</button>
+        <button data-cmd="Find a chair">Find chair</button>
+        <button data-cmd="Read the signs">Read signs</button>
+        <button data-cmd="Stop">Stop</button>
+      </div>
+      <div class="row">
+        <label>Language <select id="lang" aria-label="Language"></select></label>
+        <button id="mute" type="button">Mute tones</button>
+        <button id="export" type="button">Export log (CSV)</button>
+        <label><input type="checkbox" id="showPreview" checked> Camera view</label>
+      </div>
+      <p id="voiceNote" class="note"></p>
+      <canvas id="preview" width="320" height="240" aria-hidden="true"></canvas>
+      <p id="models"></p>
+      <p id="stats"></p>
+      <p class="note">Everything runs on this phone. No frames or recordings leave it or are saved.
+        WayFarer adds to a cane or guide dog. It does not replace them, and it never says a road is safe to cross.</p>
+    </details>
+  </main>
+  <video id="video" playsinline muted autoplay></video>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
