@@ -1,53 +1,110 @@
-# Wayfarer AI
+# WayFarer AI
 
-**Walk any building, and the streets between them, in any language, with no internet.**
+**An offline sighted guide on your phone, for blind and low-vision people.**
 
-Wayfarer AI is an offline, multilingual sighted guide for blind and low-vision
-people. A chest-mounted Android phone streams its camera, microphone and sensors
-to a laptop over the laptop's own Wi-Fi hotspot. Every model runs on the laptop.
-Wayfarer reads signs, room numbers and arrows, translates them into the user's
-language, warns about hazards in the walking path (target: under a second), leads
-the user along offline OpenStreetMap paths to a building, finds its entrance and
-then the named room, and takes them back the way they came. It adds to the
-white cane; it never replaces it.
+Open a link on an ordinary phone and tap **Start**. Everything then runs on the phone: there's no laptop, no install and no internet after the first load. WayFarer warns about hazards, names what's in the way, guides you up and down stairs, reads room numbers and signs to take you to a room, and helps you find a door, an exit or a chair. It adds to the white cane; it never replaces it, and it never says a road is safe to cross.
 
-**Status (11 Dec 2026):** tested offline on real hardware in a hostel corridor.
-Navigation start, guidance, head-height alerts and the "not sure" / "guide lost"
-safety fallbacks work. On a CPU-only laptop, alerts took 1.4–3.6 s and
-room-number OCR was too slow in low light, so the sign wasn't read. Sign
-translation, the return trip and outdoor routing are covered by the automated
-tests and demo mode, not yet by real-world trials. See the demo video and
-[Known gaps](#known-gaps).
+🏆 **Runner-Up Recognition, AI OpenBuild (Devpost, Dec 2026)**, for the laptop version (v1) below. This phone-only version (v2) was built after the hackathon.
+
+> **Status (31 Dec 2026):** v2 is complete in code and tested in Chrome. That means 92 automated tests, plus full runs with a simulated camera and stand-in models, including the strict security headers used in deployment. It has **not yet run on a real phone with the real AI models**, so speed and accuracy on real door plates, stairs and corridors are still to be measured. The Yoruba, Hausa and Igbo text is a draft awaiting native-speaker review. See [What's not proven yet](#whats-not-proven-yet).
+
+## What it does
+
+| | |
+|---|---|
+| **Hazard warnings** | People, vehicles and animals approaching; chairs, tables and anything in the walking path; head-height obstacles a cane misses. A beep in the ear on the danger's side, a vibration, and a few words ("Person approaching, left"). Warnings cut off any other speech. |
+| **Names what's in the way** | 28 everyday hazards the basic detector doesn't know: dustbin, pole, wall, door, glass door, open gutter, kerb, pothole, generator, stall, stairs… ("Dustbin ahead"). It names something only when it's confident; otherwise it says "Obstacle ahead". |
+| **Stairs and drop-offs** | Finds stairs going up or down and drops (gutters, kerbs) from the shape of the ground, then guides you step by step: seen → line up → "Stop, find the first step with your cane, hold the handrail" → climbing → top. If it isn't sure whether the stairs go up or down, it says so and asks you to check. |
+| **"Take me to room 204"** | Reads door numbers and signs, follows the numbers along the corridor, works out which side your room is on, and warns about the wrong way or the wrong floor. It never stays silent for more than 5 s, and if it's lost it says "please stop and turn slowly" rather than guessing. |
+| **"Find the door / exit / a chair"** | A beeping guide: faster and higher as you face the target, from its side. |
+| **Phone position and torch** | Tells you how to fix a badly held phone ("tip the top back towards you"), warns if the camera is covered, and switches the torch on in the dark. |
+| **Talk, buttons, or type** | Talk button (speech recognition on the phone where Chrome supports it), "What's ahead?" (tap; hold to repeat), helper buttons and typed commands. |
+| **Languages** | English, French, Spanish, Portuguese, German, Arabic; Yorùbá, Hausa and Igbo in beta, with WayFarer's own offline voices (see [`voice/`](voice/README.md)). |
+| **Screen** | A live hazard radar for low-vision users and helpers, colour-coded modes, first-run setup, a helper dashboard, and settings (text size, 3 high-contrast themes, talking speed, quiet mode, vibration-only). For blind users there are two big buttons, everything is spoken, and the screen-reader labels are complete. |
+| **Privacy** | Nothing leaves the phone. No frames, recordings or accounts. The test log stays in memory until you export it. |
+
+## How it works
+
+```
+camera ──► object detector (MediaPipe EfficientDet-Lite0, phone GPU) ──► hazard logic ──► beep + vibration + speech
+   │                                                               ▲          (fast path: never waits for anything below)
+   ├──► vision worker: depth (Depth Anything V2 Small) ─────────────┤ head-height, walls, stairs, drops
+   │                   naming (MobileCLIP-S0, 28 names) ────────────┘ "Dustbin ahead", stairs confirm, find-the-door
+   └──► reading worker: PP-OCRv4 mobile ──► room numbers, signs ──► navigator ("take me to room 204")
+sensors: orientation (phone position), motion (steps, steadiness)    voice: phone voices, or WayFarer's Piper voices
+```
+
+Everything runs in the browser with WebGPU where available, otherwise WebAssembly on several CPU cores. A service worker caches the app and models, so after the first visit it works in airplane mode. Code is in [`web/`](web/). Design notes and stages are in [`docs/V2_PLAN.md`](docs/V2_PLAN.md).
+
+## Try it
+
+- **Live:** deploy on Netlify (below) and open the site on an Android phone in Chrome. Use Wi-Fi for the first visit, which downloads about 100 MB of models. Then try airplane mode.
+- **Demo without walking:** add `?demo=1` to the address. A scripted 30-second loop plays a person approaching, a chair, a hanging bag and a car.
+- **Field tuning:** add settings to the address, e.g. `?HEAD_MIN_COVER=0.25&ALERT_COOLDOWN_S=6`. See [`web/js/config.js`](web/js/config.js).
+
+## Deploy (Netlify)
+
+1. On [netlify.com](https://www.netlify.com/), sign in with GitHub and choose **Add new site → Import an existing project → WayFarer-AI**.
+2. Leave the settings: [`netlify.toml`](netlify.toml) runs the tests, downloads the runtimes and models ([`scripts/fetch_web_assets.mjs`](scripts/fetch_web_assets.mjs)), builds the naming vocabulary, and publishes `web/`. It also sets the cross-origin isolation headers that let the models use several CPU cores.
+3. Press **Deploy**. A GitHub Pages workflow is also included, manual-only.
+
+## Run it on your computer
+
+```bash
+node scripts/fetch_web_assets.mjs          # once, with internet: runtimes + models into web/vendor and web/models
+python -m http.server -d web 8000          # then open http://localhost:8000 (camera works on localhost)
+node --test web/tests/*.test.mjs           # 92 tests: hazards, alerts, stairs, naming, reading, navigator, voices, UI
+```
+
+## Project layout (phone app)
+
+| Path | What it is |
+|---|---|
+| `web/js/app.js` | Safety loop: camera, detector, hazards, alerts, watchdog ("Guide lost, please stop") |
+| `web/js/hazards.js`, `alerts.js` | Walking path, head band, tracker, approaching, cooldowns, "never safe to cross" (ported from v1) |
+| `web/js/vision-worker.js`, `vocab.js`, `stairs.js` | Depth + naming worker; vocabulary; stairs, drops and stair guidance |
+| `web/js/ocr-worker.js`, `ocr.js`, `signs.js`, `navigator.js` | Reading room numbers and signs; the room navigator (ported from v1) |
+| `web/js/guide.js`, `intent.js`, `find.js`, `posture.js` | Commands, voice input, find guide, phone position and torch |
+| `web/js/ui.js`, `radar.js`, `settings.js` | Radar, modes, setup, settings |
+| `web/js/phrases*.js`, `nav_phrases.js` | Everything WayFarer says, in 9 languages |
+| `web/js/piper.js`, `voice.js`, `voice-worker.js` | WayFarer's own offline voices (Yoruba, Hausa, Igbo) |
+| `voice/` | Train those voices: YarnGPT2 speech → speech-recognition check → Piper voice ([guide](voice/README.md)) |
+| `server/`, `client/` | v1: the laptop version (below) |
+
+## What's not proven yet
+
+1. **Real phone, real models.** Speed (target: warnings under 0.5 s, room-number reads under 2 s) and accuracy on real door plates, stairs and corridors haven't been measured yet. Tap **Export log** after a walk to get the numbers.
+2. **The first deploy.** The model download has not run yet (this was built in a sandbox without internet), so the first Netlify build may need a small fix.
+3. **Offline voice commands** depend on the phone's Chrome. The buttons always work.
+4. **Nigerian languages:** the text is an AI draft (review sheets: `voice/REVIEW_yo.md`, `REVIEW_ha.md`, `REVIEW_ig.md`), and no voice has been trained yet. Until one is, those languages speak English.
+5. **Not yet tested with blind users.** That's the next step, with consent and a sighted spotter, indoors first.
+6. **iPhone:** web pages can't vibrate on iPhone, and its browser's GPU support is limited. Android Chrome is the main target.
+
+## Licence and models
+
+The code is MIT ([`LICENSE`](LICENSE)). Models are downloaded at deploy time, not stored here:
+- MediaPipe EfficientDet-Lite0, Depth Anything V2 Small and PP-OCRv4 are Apache-2.0.
+- MobileCLIP-S0 uses Apple's model licence (fine for research and competitions; swap in an MIT CLIP for a commercial release).
+- YarnGPT2 is Apache-2.0 and Piper is MIT.
+
+---
+
+# Laptop version (v1, the AI OpenBuild entry)
+
+The original build: a chest-mounted Android phone streams its camera, microphone and sensors to a laptop over the laptop's own Wi-Fi hotspot, and every model runs on the laptop (YOLO + Depth Anything, EasyOCR + gemma3:4b through Ollama, faster-whisper). It also includes offline OpenStreetMap outdoor routing and the return trip.
+
+**Status (11 Dec 2026):** tested offline on real hardware in a hostel corridor. Navigation start, guidance, head-height alerts and the "not sure" / "guide lost" safety fallbacks work. On a CPU-only laptop, alerts took 1.4–3.6 s and room-number OCR was too slow in low light, so the sign wasn't read. Sign translation, the return trip and outdoor routing are covered by the automated tests and demo mode, not yet by real-world trials. See the demo video and [Known gaps (v1)](#known-gaps-v1).
 
 Design: [`SPEC.md`](SPEC.md) · Rules for this repo: [`CLAUDE.md`](CLAUDE.md)
 
 ```
 phone (Chrome, chest mount)  --HTTPS WebSocket over the laptop hotspot-->  laptop (python -m server.main)
-  camera 8 fps, tap-to-talk,                                                 fast loop: YOLO + depth -> alerts (<1 s)
+  camera 8 fps, tap-to-talk,                                                 fast loop: YOLO + depth -> alerts
   compass, steps, GPS                                                        slow loop: EasyOCR + gemma3:4b (Ollama)
   speech, panned tones, vibration  <-----------------------------------     navigator, landmark log, voice
 ```
 
----
-
-
-## Phone-only app (v2, in progress)
-
-WayFarer is moving onto the phone: open a link, tap **Start**, and everything runs on the phone, offline after the first load. Code is in [`web/`](web/) and the plan is in [`docs/V2_PLAN.md`](docs/V2_PLAN.md).
-
-- **What it does on the phone:**
-  - Hazard warnings, naming obstacles (dustbin, pole, gutter…), and stair guidance.
-  - Reading room numbers and "take me to room 204".
-  - "Find the door, exit or a chair" with a beeping guide.
-  - Phone-position check and automatic torch.
-  - 6 languages, plus Yoruba, Hausa and Igbo (beta) with WayFarer's own voices ([`voice/`](voice/README.md)).
-- **Deploy:** connect the repo on [Netlify](https://www.netlify.com/). `netlify.toml` sets the build (tests, then model download) and the headers that let the models use several CPU cores. A GitHub Pages workflow is also included, manual-only.
-- Try the scripted demo (no camera needed): `…/index.html?demo=1`
-- Run locally: `node scripts/fetch_web_assets.mjs`, then `python -m http.server -d web 8000`, then open http://localhost:8000
-- Tests: `node --test web/tests/*.test.mjs`
-- Tune in the field with address-bar settings, e.g. `?HEAD_MIN_COVER=0.25&ALERT_COOLDOWN_S=6`
-
-## Run on my laptop
+## Run on my laptop (v1)
 
 These are exact commands for **Windows 10/11** in **PowerShell**. Do steps 1–7
 once, at home, **with internet**. From step 8 on, nothing needs internet.
@@ -261,7 +318,7 @@ in Command Prompt). All of them are in [`server/config.py`](server/config.py).
 
 ---
 
-## Demo mode (no models)
+## Demo mode, no models (v1)
 
 Runs the whole system, the phone page included, with fake detections, a
 scripted corridor of signs and door numbers, and canned speech recognition.
@@ -289,7 +346,7 @@ and "List maps". Try it without models in the terminal: `python -m server.outdoo
 
 ---
 
-## Outdoor leg (offline maps)
+## Outdoor leg, offline maps (v1)
 
 Outdoors, Wayfarer routes on **OpenStreetMap data stored on the laptop**. Download
 an area once, at home with internet. On the day, nothing touches the internet.
@@ -348,7 +405,7 @@ Looking for the entrance." The camera navigator then looks for entrance signs.
 If you asked for a room ("take me to Room 204 in the Main Library"), room-finding
 indoors starts at the entrance.
 
-## Tests
+## Tests (v1)
 
 ```bash
 python -m pytest tests -q
@@ -370,7 +427,7 @@ Each module also runs on its own with a demo: `python -m server.fast_loop`,
 `server.alerts`, `server.voice`, `server.slow_loop`, `server.navigator`,
 `server.landmarks`, `server.evallog`, `server.outdoor`.
 
-## Evaluation
+## Evaluation (v1)
 
 Every alert, instruction, answer, landmark and latency is logged with a
 timestamp to `tests/eval_log.csv`. For each test trial in the SPEC table
@@ -385,7 +442,7 @@ It prints the median alert latency (frame → sound, measured on the phone's own
 clock), alerts per minute, answer latency, slow-loop time, the longest silence
 while navigating, trips completed, and the pass rate per test.
 
-## How it works
+## How it works (v1)
 
 | File | Role |
 |---|---|
@@ -412,7 +469,7 @@ memory, and is dropped at the end of the trip unless the user says "save this ro
 
 ---
 
-## Demo checklist
+## Demo checklist (v1)
 
 Filming the blindfolded trip in airplane mode, in one take.
 
@@ -449,7 +506,7 @@ and, with consent, a blind or low-vision tester's comments.
 
 ---
 
-## Known gaps
+## Known gaps (v1)
 
 Built in a cloud sandbox without the phone, a camera, a GPU or Ollama, so:
 
