@@ -1,11 +1,11 @@
 // Service worker: makes WayFarer work offline (airplane mode) after the first visit.
 // The app shell and detector are cached at install; the depth model and runtimes are
 // cached the first time they are used (cache-first for everything after that).
-const VERSION = "wayfarer-v2-3";
+const VERSION = "wayfarer-v2-4";
 const SHELL = [
   "./", "index.html", "style.css", "manifest.webmanifest", "icon.svg",
   "js/app.js", "js/config.js", "js/hazards.js", "js/alerts.js", "js/phrases.js", "js/player.js",
-  "js/detector.js", "js/vision-worker.js", "js/evallog.js", "js/stairs.js", "js/vocab.js", "js/phrases_ng.js", "js/piper.js", "js/voice.js", "js/voice-worker.js", "js/guide.js", "js/signs.js", "js/ocr.js", "js/ocr-worker.js", "js/navigator.js", "js/nav_phrases.js", "js/intent.js", "js/posture.js", "js/find.js", "js/phrases_extra.js",
+  "js/detector.js", "js/vision-worker.js", "js/evallog.js", "js/stairs.js", "js/vocab.js", "js/phrases_ng.js", "js/piper.js", "js/voice.js", "js/voice-worker.js", "js/guide.js", "js/signs.js", "js/ocr.js", "js/ocr-worker.js", "js/navigator.js", "js/nav_phrases.js", "js/intent.js", "js/posture.js", "js/find.js", "js/phrases_extra.js", "js/ui.js", "js/radar.js", "js/settings.js",
   "vendor/mediapipe/vision_bundle.mjs", "models/efficientdet_lite0.tflite",
 ];
 

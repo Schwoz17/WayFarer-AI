@@ -172,6 +172,7 @@ export function initGuide(app) {
     const strips = G.lastStrips && tS - G.lastStripsAt < 1.5 ? G.lastStrips : null;
     const signs = G.lastObs && tS - G.lastObsAt < 3 ? G.lastObs.signs : [];
     const c = locate(G.findTarget, { dets: S.lastDets, w: S.w, h: S.h, strips, signs, closeAt });
+    G.bearing = c ? c.bearing : null;
     const r = G.find.update(c, tS);
     G.beep = r.beep;
     for (const o of r.say) {
@@ -190,7 +191,13 @@ export function initGuide(app) {
   return {
     G, command, listen,
     start() { startOcr(); checkTorchSupport(); setInterval(postureTick, 250); setInterval(findTick, 250);
-      setInterval(() => { feedOcr(); if (G.nav.active) { G.nav.lang = L(); for (const o of G.nav.tick(now())) navSay(o); } }, 250); },
+      setInterval(() => {
+        feedOcr();
+        if (!G.nav.active) return;
+        G.nav.lang = L();
+        // Quiet setting: the silence guard becomes a soft tick instead of words (never silent > 5 s).
+        for (const o of G.nav.tick(now())) { if (app.quiet && app.quiet()) { player.tick(); log.add({ type: "guide", kind: "tick", text: o.say }); } else navSay(o); }
+      }, 250); },
     // Extra crops for the naming model: 5 strips while finding a named target.
     extraCrops() {
       if (!G.find || !["door", "exit", "stairs", "lift", "dustbin", "table"].includes(G.findTarget)) return null;
